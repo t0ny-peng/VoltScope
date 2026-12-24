@@ -18,8 +18,8 @@ bin="$bundle/Contents/MacOS/VoltScope"
 lib="$bundle/Contents/Frameworks/libusb-1.0.0.dylib"
 test -x "$bin"
 test -s "$bundle/Contents/Resources/libusb-COPYING.txt"
-lipo -verify_arch arm64 "$bin"
-lipo -verify_arch arm64 "$lib"
+lipo "$bin" -verify_arch arm64
+lipo "$lib" -verify_arch arm64
 otool -L "$bin" | grep -F '@executable_path/../Frameworks/libusb-1.0.0.dylib'
 codesign --verify --strict --deep "$bundle"
 mv "$scratch/$archive" "$archive"

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Point {
+public struct Point: Sendable {
     public let x, y: Double
     public init(_ x: Double, _ y: Double) { self.x = x; self.y = y }
 }
@@ -51,7 +51,7 @@ public final class Journal {
     }
 }
 
-public struct Series {
+public struct Series: Sendable {
     public var points: [Point] = []
     public var count = 0
     public var minimum = Double.infinity, maximum = -Double.infinity, mean = 0.0

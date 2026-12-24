@@ -1,6 +1,6 @@
 import Foundation
 
-public enum Channel: String, CaseIterable, Identifiable {
+public enum Channel: String, CaseIterable, Identifiable, Sendable {
     case voltage = "VBUS_V", current = "IBUS_A", power = "Power_W"
     case dp = "DP_V", dm = "DM_V", cc1 = "CC1_V", cc2 = "CC2_V"
     public var id: String { rawValue }
