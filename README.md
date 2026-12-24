@@ -1,0 +1,55 @@
+# VoltScope 1.1
+
+原生 macOS USB 测量工具。使用 SwiftUI、Canvas 和 libusb。已在 Apple Silicon Mac 上连接 ATK-C2 Pro 固件 2.4.4，已实测 2、4、20、50、200、500、1000 SPS 七档。界面只显示来自设备的读数，不使用模拟数据。
+
+## 打开与记录
+
+1. 用数据线把 C2 Pro 侧面的 **PC USB** 口接到 Mac。退出其他正在采集这台表的软件。
+2. 首次使用请按下方「构建和验证」的说明构建应用。双击 `dist/VoltScope.app`，应用会自动查询型号并启动测量。插线较晚或连接中断时，点工具栏的「连接」。
+3. 各通道纵轴独立缩放。点击电压、电流或功率读数可单独显示该曲线，再点一次恢复。悬停查看各时间点。冻结仅暂停波形显示，顶部数字与记录继续更新。
+4. 在「记录通道」勾选所需列，点「开始记录」。记录以最近一次有效读数为起点。停止记录后，在「历史记录」选择文件和通道，可框选、平移和测量。
+5. CSV 保存在 `~/Library/Application Support/VoltScope/Recordings/`。可在历史页导出副本或在访达中定位。文件名包含 Mac 本地开始时间，第一列是相对秒数。历史页只读取本应用保存的 CSV，不读取表内离线槽位。
+
+## 采样与波形分析
+
+- **采样率**直接控制仪表。连接时回读当前档位，底部状态栏显示主机收到的样本数折算的 SPS。切换时先停流，确认后恢复并清空实时图，累计电量和能量保留。切换失败会尝试恢复旧档位。记录中、检测中和高压警告未解除时禁止切换。
+- **时窗**仅控制图上显示的时间跨度，范围为 100 毫秒至 60 秒。实时缓存保留约一分钟。在实时页勾选 1 至 4 条曲线。图上显示的通道与写入 CSV 的通道可以不同。
+- **框选放大**在主图横向拖出一段时间。**平移**左右拖动已放大的波形。也可拖动底部概览的蓝色窗口或两端把手。概览绘制最上方的通道。**指定窗口**可输入起止秒数。横轴以连接或文件开始为零点。
+- **双游标**拖动选择 A、B 两点，吸附到附近的样本。下方显示时间差、各通道 B−A、区间最小值、最大值、均值和峰峰值。清除游标后恢复当前窗口统计。
+- 在实时图上分析会冻结波形快照，采集和记录仍继续。双击主图或按 ⌘0 复位，空格键切换冻结，⌘= 和 ⌘− 缩放。⌘1、⌘2、⌘3 切换工作页，切到检测页不会发出检测指令。
+- 历史页按通道读取文件。达到 100 万点时会压缩概览以限制内存，界面会标明此时窗口统计和游标仅基于概览点。全程统计与 CSV 不受影响。
+
+## 高压风险
+
+**自动协议检测会切换充电器输出电压，可能烧毁受电设备或引发火灾。务必先拔掉所有负载，输出端完全留空。** 仅保留待测充电器和专用 PC USB 通信线。不要把 Mac 接到测量输出端。详见[正点原子用户手册的协议检测章节](https://www.openedv.com/ATK-Prod/ATK-C/C2/update/windows_x86/download/C2%20User%20Manual%20V1.6%20zh_CN.pdf)。
+
+进入实时页或检测页不会发送升压指令。实时页只显示表端主动上报的协议文本。主动扫描需要停止记录、手动勾选和二次确认。软件额外要求连续 3 秒绝对电流低于 5 mA、电压不高于 5.5 V，并在发送前检查新样本。这些是应用的保护阈值，不能检测物理接线。**零电流不代表负载已移除。**
+
+扫描只发一次自动检测命令，无手动选档。表端没有可靠的完成标志。应用在请求和每条结果后至少锁定 120 秒，计时结束、退出应用、USB 断开或无响应都不代表安全。检查表端，确认检测结束，断开充电器并核实已无电压，再接入设备。警告会跨启动保留。只用合成结果包测试了扫描解码，未在接有负载的真机上执行主动扫描。
+
+## 读数与边界
+
+- 实时数据以 Mac 收包时刻为时间基准。2 至 200 SPS 每帧只取第一组。500 和 1000 SPS 每帧解码四组，帧内时间按档位和接收间隔估算。USB 调度和系统负载会产生时间抖动，不能保证长期采集无丢帧。应用刷新与采样分开，界面约每秒刷新十次。
+- 功率为电压乘带符号电流。电量和能量按连接期间的读数梯形积分，跳过至少 2 秒的数据中断，每次重新连接清零。显示精度不等于仪表精度。CC1 和 CC2 的引脚次序未独立校准。
+- CSV 写入所有选定数据点。长记录的概览按区间保留极值，悬停显示绘图点。全程统计使用全部完整记录行，平均值为算术平均。
+- 尚未实现蓝牙。新增连接方式时，实现 [MeterTransport](Sources/MeterCore/Protocol.swift)，在 Monitor 的构造器注入连接工厂。各连接方式自行解码成 MeterEvent，默认应按硬件能力决定是否提供主动扫描。USB 的 VID/PID、端点、收发和发送前检查集中在 [C2USB.swift](Sources/MeterCore/C2USB.swift)。
+
+## 构建和验证
+
+本地包针对 macOS 26 及以上，使用本机临时签名，已内嵌 libusb。开发需要 Xcode 和 Homebrew 的 libusb。用 Xcode 打开 [Package.swift](Package.swift)，选择 VoltScope 可执行目标。命令行也可运行以下命令。
+
+```sh
+brew install libusb
+swift test
+./build-app.sh
+open dist/VoltScope.app
+```
+
+在应用释放 USB 接口后可使用 `swift run MeterProbe` 做短时采集自检。默认仅查询型号、采样率并启停数据流。追加 `--rates` 会依次切换所有采样档位，正常完成时回到原档位。测试包括真实帧、分包、损坏帧、负电流、被动协议文本、检测结果、保护条件、CSV 回读、波形极值。
+
+## 资料
+
+- [官方资料中心](https://www.openedv.com/docs/tool/USB/C2.html) 和 [中文用户手册 V1.6](https://www.openedv.com/ATK-Prod/ATK-C/C2/update/windows_x86/download/C2%20User%20Manual%20V1.6%20zh_CN.pdf)
+- [Techtest / Charge-Test，通信协议第 7 节](https://charge-test.com/tts-free-logging-software-for-usb-testers-electronic-loads-and-power-supplies/) 与 [Křižík 协议笔记](https://github.com/multiflexi/krizik/blob/main/USB_PROTOCOLS.md) 用于核对包格式，结合真机观察独立实现。
+- 采样命令和帧分组参考 [c-power 设备协议](https://github.com/bruno-ntmr/c-power/blob/main/c-power-cli/src/protocols/alientek.ts)。相关项目有 [c-power](https://github.com/bruno-ntmr/c-power)、[atk-c2](https://github.com/bruno-ntmr/atk-c2) 和 [C2 Link](https://github.com/benchan777/c2-link)。
+- [libusb](https://github.com/libusb/libusb) 为动态链接依赖，许可证随应用置于 Contents/Resources/libusb-COPYING.txt。

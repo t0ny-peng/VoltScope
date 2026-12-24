@@ -1,0 +1,4 @@
+module CUSB [system] {
+    header "shim.h"
+    export *
+}

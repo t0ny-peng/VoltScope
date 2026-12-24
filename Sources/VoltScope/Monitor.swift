@@ -1,0 +1,227 @@
+import SwiftUI
+import MeterCore
+
+enum Page: String, CaseIterable {
+    case live = "实时监测", history = "历史记录", scan = "协议检测"
+    var symbol: String {
+        switch self {
+        case .live: "waveform.path.ecg"
+        case .history: "clock.arrow.circlepath"
+        case .scan: "bolt.shield"
+        }
+    }
+}
+
+func number(_ n: Double, _ digits: Int = 4) -> String {
+    String(format: "%.*f", digits, n)
+}
+
+func duration(_ seconds: Double) -> String {
+    let n = Int(max(0, seconds))
+    return String(format: "%02d:%02d:%02d", n/3600, n/60%60, n%60)
+}
+
+struct Detection: Identifiable {
+    let id = UUID()
+    let index: Int
+    let supported: Bool
+    let text: String
+}
+
+@MainActor final class Monitor: ObservableObject {
+    @Published var page = Page.live
+    @Published var rate: SampleRate?
+    @Published var requested: SampleRate?
+    var rateEnabled: Bool {
+        live != nil && !scanning && !warning && requested == nil && journal == nil && rate != nil
+    }
+    func changeRate(_ choice: SampleRate) {
+        guard rateEnabled, choice != rate, let link, link.sampleRates.contains(choice) else { return }
+        requested = choice
+        link.setRate(choice)
+    }
+    @Published var status = "尚未连接"
+    @Published var name = "ATK C2"
+    @Published var firmware = ""
+    @Published var link: MeterTransport?
+    @Published var passive = "等待识别"
+    @Published var journal: Journal?
+    @Published var channels = Set(Channel.primary)
+    @Published var recordings: [URL] = []
+    @Published var error: String?
+    @Published var results: [Detection] = []
+    @Published var pending = false
+    @Published var warning = false
+    @Published var clock = ProcessInfo.processInfo.systemUptime
+
+    private let makeLink: () -> MeterTransport
+    private var scanGuard = ScanGuard()
+    private var lastScan: Double?
+    private var recordStart = 0.0
+    private var lastDraw = 0.0
+    private(set) var samples: [Reading] = []
+    private(set) var energy = 0.0, charge = 0.0
+    private(set) var recorded = 0
+    private(set) var started: Double?
+    var elapsed: Double { max(0, (samples.last?.time ?? clock) - (started ?? clock)) }
+    var recordingTime: Double { max(0, clock - recordStart) }
+    var live: Reading? {
+        guard link != nil, let s = samples.last, clock - s.time < 2 else { return nil }
+        return s
+    }
+    var frequency: Double? {
+        let tail = samples.suffix(max(8, (rate?.rawValue ?? 2)*2))
+        guard live != nil, let a = tail.first, let b = tail.last, b.time > a.time else { return nil }
+        return Double(tail.count-1)/(b.time-a.time)
+    }
+    var scanning: Bool { pending || clock-(lastScan ?? -.infinity) < 120 }
+    var canScan: Bool {
+        link?.supportsScan == true && requested == nil && !scanning && !warning && journal == nil &&
+        live != nil && scanGuard.ready(at: ProcessInfo.processInfo.systemUptime)
+    }
+    var scanMessage: String {
+        if pending { return "等待新的空载读数…" }
+        if let lastScan, scanning {
+            return "检测请求已发出 · 还需等待 \(Int(max(0,120-clock+lastScan))) 秒才能再次检测"
+        }
+        if warning { return "请先完成断电检查。" }
+        if journal != nil { return "请先停止记录。" }
+        guard let s = live else { return "等待有效的实时读数。" }
+        if abs(s.amps) >= 0.005 { return "电流达到 5 mA，已锁定。请拔掉所有受电设备。" }
+        if s.volts > 5.5 { return "电压超过 5.5 V，已锁定。请断开充电器并检查接线。" }
+        return canScan ? "电流低于阈值，仍须人工确认输出端已拔空。" : "等待连续 3 秒低电流读数…"
+    }
+
+    init(makeLink: @escaping () -> MeterTransport = { C2USB() }) {
+        self.makeLink = makeLink
+        warning = UserDefaults.standard.bool(forKey: "scanUnverified")
+        refresh()
+    }
+
+    func refresh() {
+        recordings = ((try? FileManager.default.contentsOfDirectory(at: Journal.folder,
+                        includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "csv" && $0 != journal?.url }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    func connect() {
+        guard link == nil else { return }
+        let device = makeLink()
+        rate = nil
+        requested = nil
+        link = device
+        status = "正在连接…"
+        samples = []
+        started = nil
+        energy = 0
+        charge = 0
+        passive = "等待识别"
+        scanGuard = ScanGuard()
+        Task {
+            for await event in device.open() {
+                switch event {
+                case let .rate(value):
+                    status = "等待数据…"
+                    rate = value
+                    requested = nil
+                    samples.removeAll(keepingCapacity: true)
+                    scanGuard = ScanGuard()
+                case let .rateFailed(message):
+                    requested = nil
+                    error = message
+                case let .identity(model, fw):
+                    name = model; firmware = fw; status = "等待数据…"
+                case let .passive(text):
+                    if text != passive { passive = text }
+                case let .sample(s): ingest(s)
+                case .scanSent:
+                    pending = false
+                    lastScan = ProcessInfo.processInfo.systemUptime
+                    results = []
+                case .scanDenied:
+                    pending = false
+                    error = "未通过发送前检查，已取消检测。"
+                case let .result(n, supported, text):
+                    markHazard()
+                    lastScan = ProcessInfo.processInfo.systemUptime
+                    results.append(Detection(index: n, supported: supported, text: text))
+                case let .closed(message):
+                    endRecording()
+                    link = nil
+                    requested = nil
+                    pending = false
+                    status = message
+                    scanGuard = ScanGuard()
+                }
+            }
+        }
+    }
+
+    private func ingest(_ s: Reading) {
+        if status != "已连接" { status = "已连接" }
+        scanGuard.observe(s)
+        if let prior = samples.last {
+            let dt = s.time-prior.time
+            if dt > 0 && dt < 2 {
+                energy += (s.watts+prior.watts)*dt/7200
+                charge += (s.amps+prior.amps)*dt/7.2
+            }
+        }
+        if started == nil { started = s.time }
+        samples.append(s)
+        if s.time - (samples.first?.time ?? 0) > 65 {
+            samples.removeAll { $0.time < s.time-60 }
+        }
+        if let journal {
+            do { try journal.append(s); recorded += 1 }
+            catch { self.error = error.localizedDescription; endRecording() }
+        }
+        if s.time-lastDraw > 0.09 {
+            lastDraw = s.time
+            clock = s.time
+        }
+    }
+
+    func beginRecording() {
+        guard let sample = live, journal == nil, !scanning, requested == nil else { return }
+        do {
+            let new = try Journal(channels: channels)
+            try new.append(sample)
+            recorded = 1
+            recordStart = sample.time
+            journal = new
+        } catch { self.error = error.localizedDescription }
+    }
+    func endRecording() {
+        guard let journal else { return }
+        do { try journal.finish() }
+        catch { self.error = error.localizedDescription }
+        self.journal = nil
+        refresh()
+    }
+    func disconnect() {
+        endRecording()
+        link?.disconnect()
+    }
+    private func markHazard() {
+        if !warning {
+            warning = true
+            UserDefaults.standard.set(true, forKey: "scanUnverified")
+        }
+    }
+    func confirmScan() {
+        guard canScan else { error = "当前状态不允许检测。"; return }
+        markHazard()
+        pending = true
+        link?.requestConfirmedScan()
+    }
+    var mayClear: Bool {
+        !scanning && (link == nil || (live?.volts ?? 10) < 0.5)
+    }
+    func clearWarning() {
+        guard mayClear else { return }
+        warning = false
+        UserDefaults.standard.set(false, forKey: "scanUnverified")
+    }
+}

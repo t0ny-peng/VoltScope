@@ -1,0 +1,43 @@
+# macOS and editor state
+.DS_Store
+._*
+.idea/
+.vscode/
+*.swp
+*~
+
+# SwiftPM and Xcode local state
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.xcresult/
+
+# Build and distribution output
+/build/
+/dist/
+*.app/
+*.dSYM/
+*.xcarchive/
+*.dmg
+*.pkg
+
+# Local credentials and signing materials
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.mobileprovision
+*.provisionprofile
+
+# Local recordings, traces, and the vendor manual
+/Recordings/
+/*.csv
+*.log
+*.pcap
+*.pcapng
+/C2-User-Manual-*.pdf
