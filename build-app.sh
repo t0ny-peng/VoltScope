@@ -32,6 +32,9 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
+if [[ -n "${VOLTSCOPE_VERSION:-}" ]]; then
+  plutil -replace CFBundleShortVersionString -string "$VOLTSCOPE_VERSION" "$app/Contents/Info.plist"
+fi
 codesign --force -s - "$lib"
 codesign --force -s - "$app"
 codesign --verify --deep --strict "$app"

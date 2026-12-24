@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: VoltScope-macOS-arm64
+
+      - name: Check digest and publish the tagged build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          zip="VoltScope-$tag-macOS-arm64.zip"
+          sha256sum --check "$zip.sha256"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          cat > notes.md <<'NOTES'
+          **VoltScope for Apple Silicon · macOS 26 or later**
+
+          Monitor voltage, current, and power, select a sampling rate from 2 to 1000 SPS, inspect waveforms with two cursors, and record selected channels to CSV.
+
+          Download the ZIP under **Assets**, extract it, and move VoltScope.app to Applications.
+          Connect the Alientek C2 Pro through its PC USB port. The app includes libusb and has a Chinese interface.
+
+          The app is ad-hoc signed and has not been notarized by Apple. macOS may block the first launch.
+
+          **High voltage warning** — Disconnect every load before starting active protocol detection. The tester can raise the output voltage and damage connected devices.
+
+          **安装** — 下载下方的 macOS arm64 ZIP，解压后将 VoltScope.app 拖入「应用程序」。使用测试仪的 PC USB 口连接 Mac。应用采用临时签名，未经 Apple 公证。
+
+          **高压警告** — 主动协议检测前务必拔掉所有受电设备，防止高压损坏设备。
+          NOTES
+          printf '\nVerify the download with `shasum -a 256 -c %s.sha256` in the folder containing both files.\n' "$zip" >> notes.md
+          gh release create "$tag" "$zip" "$zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "VoltScope $tag" --notes-file notes.md
