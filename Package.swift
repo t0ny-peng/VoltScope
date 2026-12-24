@@ -17,5 +17,6 @@ let package = Package(
         ]),
         .executableTarget(name: "VoltScope", dependencies: ["MeterCore"]),
         .executableTarget(name: "MeterProbe", dependencies: ["MeterCore"]),
-        .testTarget(name: "MeterCoreTests", dependencies: ["MeterCore"])
+        .testTarget(name: "MeterCoreTests", dependencies: ["MeterCore"]),
+        .testTarget(name: "VoltScopeTests", dependencies: ["VoltScope", "MeterCore"])
     ])

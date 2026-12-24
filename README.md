@@ -51,6 +51,20 @@ open dist/VoltScope.app
 
 在应用释放 USB 接口后可使用 `swift run MeterProbe` 做短时采集自检。默认仅查询型号、采样率并启停数据流。追加 `--rates` 会依次切换所有采样档位，正常完成时回到原档位。测试包括真实帧、分包、损坏帧、负电流、被动协议文本、检测结果、保护条件、CSV 回读、波形极值。
 
+## 回归测试
+
+在 macOS 26 或更高版本安装 Xcode 和 `libusb` 后，可在项目根目录运行与 CI 相同的测试。测试不需要连接仪表。
+
+```sh
+swift test -c debug --parallel --num-workers 2
+swift test -c release --parallel --num-workers 2
+```
+
+- `MeterCoreTests` 覆盖 USB 数据包解析、采样率、协议检测保护条件、CSV 读写和波形分析。
+- `VoltScopeTests` 使用模拟仪表、可控时钟、独立偏好设置和临时目录，验证连接、断连、采样率切换、能量积分、录制及高压警告。测试不会向 USB 设备发送指令。
+
+在 [CI](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml) 页面可手动运行两个配置。每次运行的测试报告可在 Artifacts 中下载，保留 7 天。任一配置失败或缺少整组测试都会阻止后续打包及版本发布。
+
 ## 自动构建与发布
 
 GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.1` 或 `v1.1.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。

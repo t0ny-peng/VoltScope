@@ -52,9 +52,12 @@ struct Detection: Identifiable {
     @Published var results: [Detection] = []
     @Published var pending = false
     @Published var warning = false
-    @Published var clock = ProcessInfo.processInfo.systemUptime
+    @Published var clock: Double
 
     private let makeLink: () -> MeterTransport
+    private let recordingFolder: URL
+    private let defaults: UserDefaults
+    private let now: () -> Double
     private var scanGuard = ScanGuard()
     private var lastScan: Double?
     private var recordStart = 0.0
@@ -77,7 +80,7 @@ struct Detection: Identifiable {
     var scanning: Bool { pending || clock-(lastScan ?? -.infinity) < 120 }
     var canScan: Bool {
         link?.supportsScan == true && requested == nil && !scanning && !warning && journal == nil &&
-        live != nil && scanGuard.ready(at: ProcessInfo.processInfo.systemUptime)
+        live != nil && scanGuard.ready(at: now())
     }
     var scanMessage: String {
         if pending { return "等待新的空载读数…" }
@@ -92,16 +95,25 @@ struct Detection: Identifiable {
         return canScan ? "电流低于阈值，仍须人工确认输出端已拔空。" : "等待连续 3 秒低电流读数…"
     }
 
-    init(makeLink: @escaping () -> MeterTransport = { C2USB() }) {
+    init(recordingFolder: URL = Journal.folder,
+         defaults: UserDefaults = .standard,
+         now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime },
+         makeLink: @escaping () -> MeterTransport = { C2USB() }) {
+        self.recordingFolder = recordingFolder
+        self.defaults = defaults
+        self.now = now
+        self.clock = now()
         self.makeLink = makeLink
-        warning = UserDefaults.standard.bool(forKey: "scanUnverified")
+        warning = defaults.bool(forKey: "scanUnverified")
         refresh()
     }
 
     func refresh() {
-        recordings = ((try? FileManager.default.contentsOfDirectory(at: Journal.folder,
+        // Directory enumeration can resolve a symlink in the parent path.
+        let activeFile = journal?.url.lastPathComponent
+        recordings = ((try? FileManager.default.contentsOfDirectory(at: recordingFolder,
                         includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "csv" && $0 != journal?.url }
+            .filter { $0.pathExtension == "csv" && $0.lastPathComponent != activeFile }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 
@@ -137,14 +149,14 @@ struct Detection: Identifiable {
                 case let .sample(s): ingest(s)
                 case .scanSent:
                     pending = false
-                    lastScan = ProcessInfo.processInfo.systemUptime
+                    lastScan = now()
                     results = []
                 case .scanDenied:
                     pending = false
                     error = "未通过发送前检查，已取消检测。"
                 case let .result(n, supported, text):
                     markHazard()
-                    lastScan = ProcessInfo.processInfo.systemUptime
+                    lastScan = now()
                     results.append(Detection(index: n, supported: supported, text: text))
                 case let .closed(message):
                     endRecording()
@@ -186,7 +198,7 @@ struct Detection: Identifiable {
     func beginRecording() {
         guard let sample = live, journal == nil, !scanning, requested == nil else { return }
         do {
-            let new = try Journal(channels: channels)
+            let new = try Journal(directory: recordingFolder, channels: channels)
             try new.append(sample)
             recorded = 1
             recordStart = sample.time
@@ -207,7 +219,7 @@ struct Detection: Identifiable {
     private func markHazard() {
         if !warning {
             warning = true
-            UserDefaults.standard.set(true, forKey: "scanUnverified")
+            defaults.set(true, forKey: "scanUnverified")
         }
     }
     func confirmScan() {
@@ -222,6 +234,6 @@ struct Detection: Identifiable {
     func clearWarning() {
         guard mayClear else { return }
         warning = false
-        UserDefaults.standard.set(false, forKey: "scanUnverified")
+        defaults.set(false, forKey: "scanUnverified")
     }
 }
