@@ -2,13 +2,14 @@ import SwiftUI
 import MeterCore
 
 enum Page: String, CaseIterable {
-    case live = "实时监测", history = "历史记录", scan = "协议检测", pd = "PD 分析", compare = "对比报告", accessories = "工具"
+    case live = "实时监测", history = "历史记录", scan = "协议检测", pd = "PD 分析", compare = "对比报告", accessories = "工具", ripple = "纹波"
     var symbol: String {
         switch self {
         case .live: "waveform.path.ecg"
         case .history: "clock.arrow.circlepath"
         case .scan: "bolt.shield"
         case .pd: "list.bullet.rectangle"
+        case .ripple: "waveform.path"
         case .compare: "chart.line.uptrend.xyaxis"
         case .accessories: "wrench.and.screwdriver"
         }
@@ -185,7 +186,11 @@ struct RecordingFile: Hashable {
             return "检测请求已发出 · 还需等待 \(Int(max(0,120-clock+lastScan))) 秒才能再次检测"
         }
         if warning { return "请先完成断电检查。" }
+        if link?.supportsScan == false { return "蓝牙仅支持读取，请改用 USB。" }
+        if capturing { return "请先停止 PD 监听。" }
+        if readingOffline { return "请等待读取表内记录完成。" }
         if journal != nil { return "请先停止记录。" }
+        if armed { return "请先取消自动等待。" }
         guard let s = live else { return "等待有效的实时读数。" }
         if abs(s.amps) >= 0.005 { return "电流达到 5 mA，已锁定。请拔掉所有受电设备。" }
         if s.volts > 5.5 { return "电压超过 5.5 V，已锁定。请断开充电器并检查接线。" }
@@ -294,6 +299,10 @@ struct RecordingFile: Hashable {
                 case let .passive(text):
                     if text != passive { passive = text }
                 case let .sample(s): ingest(s)
+                case .pdResponse: break
+                case .manualFeedback(let text):
+                    lastScan = now()
+                    manualMessage = text
                 case .capture(let enabled, let hz):
                     if !enabled && capturePending && captureHz == 0 { error = "设备未能启用 PD 抓包。" }
                     capturePending = false
@@ -307,6 +316,7 @@ struct RecordingFile: Hashable {
                     lastScan = now()
                     results = []
                 case .scanDenied:
+                    manualMessage = nil
                     pending = false
                     error = "未通过发送前检查，已取消检测。"
                 case let .result(n, supported, text):
@@ -315,6 +325,7 @@ struct RecordingFile: Hashable {
                     results.append(Detection(index: n, supported: supported, text: text))
                 case let .closed(message):
                     endRecording()
+                    if manualMessage != nil { manualMessage = "已断开，输出状态未知。" }
                     capturePending = false
                     captureHz = 0
                     readingOffline = false
@@ -389,10 +400,22 @@ struct RecordingFile: Hashable {
             defaults.set(true, forKey: "scanUnverified")
         }
     }
+    @Published private(set) var manualMessage: String?
+    var canTrigger: Bool {
+        canScan && link is C2USB && name == "ATK-C2 Pro" && (4...5.5).contains(live?.volts ?? 0)
+    }
+    func confirmPD(_ target: FixedPD) {
+        guard canTrigger, let usb = link as? C2USB else { error = "当前状态不允许手动调压。"; return }
+        markHazard()
+        pending = true
+        manualMessage = "准备请求 PD \(target.rawValue) V。查询档位后将再次核对空载条件。"
+        usb.requestConfirmedPD(target)
+    }
     func confirmScan() {
         guard canScan else { error = "当前状态不允许检测。"; return }
         markHazard()
         pending = true
+        manualMessage = nil
         link?.requestConfirmedScan()
     }
     var mayClear: Bool {

@@ -37,6 +37,7 @@ struct RulesPanel: View {
     @ObservedObject var m: Monitor
     @Environment(\.dismiss) private var dismiss
     @State private var config = RecordingRules()
+    private var valid: Bool { config.start.valid && config.stop.valid && config.alarm.valid }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("记录与告警规则").font(.headline)
@@ -54,12 +55,13 @@ struct RulesPanel: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }.frame(height: 100).panel(6)
             HStack {
-                Button("取消") { dismiss() }
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                if !valid { Text("请检查阈值及持续时间（0–3600 秒）").foregroundStyle(Color.signal) }
                 Spacer()
-                Button("保存规则") { m.configure(config, arm: false); dismiss() }
+                Button("保存规则") { m.configure(config, arm: false); dismiss() }.disabled(!valid)
                 Button("保存并等待自动记录") { m.configure(config, arm: true); dismiss() }
-                    .disabled(!m.canArm)
-            }.disabled(!config.start.valid || !config.stop.valid || !config.alarm.valid)
+                    .disabled(!valid || !m.canArm)
+            }
         }.padding(16).frame(width: 620).background(Color.chrome).onAppear { config = m.rules }
     }
     private func editor(_ title: String, _ rule: Binding<Rule>) -> some View {

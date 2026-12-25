@@ -428,6 +428,25 @@ extension MonitorTests {
     func testEveryPageFillsWindowWithoutHardware() async {
         let s = Session()
         defer { s.finish() }
+        checkDashboardSize(s)
+    }
+
+    func testEveryPageFillsWindowDuringMeasurementWithAlarm() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        var rules = RecordingRules()
+        rules.alertEnabled = true
+        rules.alarm = Rule(delay: 0)
+        s.monitor.configure(rules, arm: false)
+        for t in 104...130 { s.sample(Double(t), amps: 1.2) }
+        try await waitFor { s.monitor.live?.time == 130 && s.monitor.alarmText != nil }
+        s.monitor.results = [Detection(index: 0, supported: true, text: "PD")]
+        checkDashboardSize(s)
+    }
+
+    private func checkDashboardSize(_ s: Session) {
         for page in Page.allCases {
             s.monitor.page = page
             for warning in [true, false] {

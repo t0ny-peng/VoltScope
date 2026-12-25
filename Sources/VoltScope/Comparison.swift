@@ -140,7 +140,11 @@ struct ComparisonPage: View {
                     }.padding(8)
                 }.frame(width:225).insetBox()
                 VStack {
-                    if let report {
+                    if m.recordings.isEmpty {
+                        Text(m.archiveError ?? "暂无记录。在实时监测页录制，或前往历史记录页导入表内记录。")
+                    } else if key.files.isEmpty {
+                        Text("从左侧选择 1 至 4 份记录。各条曲线将从零秒开始对齐。")
+                    } else if let report {
                         if report.items.isEmpty {
                             Text("请选择包含「\(field.title)」的 CSV 记录。").frame(maxHeight:.infinity)
                         } else { ReportView(report:report) }

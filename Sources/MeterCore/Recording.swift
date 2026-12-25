@@ -63,7 +63,8 @@ public struct Series: Sendable {
 
     // Stream only the selected column. Bound graph memory while retaining
     // excursions; statistics always include every complete row.
-    public static func read(_ url: URL, channel: Channel? = nil, fallbackToFirstChannel: Bool = false, includeTotals: Bool = false) throws -> Series {
+    public static func read(_ url: URL, channel: Channel? = nil, fallbackToFirstChannel: Bool = false, includeTotals: Bool = false, tailLimit: Int? = nil) throws -> Series {
+        if let tailLimit, !(1...1_000_000).contains(tailLimit) { throw JournalError.invalid }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var series = Series()
@@ -121,13 +122,16 @@ public struct Series: Sendable {
                 series.minimum = min(y, series.minimum)
                 series.maximum = max(y, series.maximum)
                 series.points.append(Point(x,y))
-                if series.points.count >= 1_000_000 {
+                if let tailLimit {
+                    if series.points.count >= 2 * tailLimit { series.points.removeFirst(tailLimit) }
+                } else if series.points.count >= 1_000_000 {
                     series.points = envelope(series.points, buckets: 125000)
                 }
             }
             guard carry.count < 4096 else { throw JournalError.invalid }
         }
         guard series.count > 0 else { throw JournalError.empty }
+        if let tailLimit { series.points = Array(series.points.suffix(tailLimit)) }
         return series
     }
 }

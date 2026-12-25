@@ -50,6 +50,7 @@ public enum MeterEvent {
     case passive(String)
     case result(Int, Bool, String)
     case scanSent, scanDenied
+    case pdResponse(PDResponse), manualFeedback(String)
     case offline(OfflineResult)
     case capture(Bool, Int), packet(PDPacket)
     case closed(String)
@@ -92,12 +93,17 @@ public struct ScanGuard {
 }
 
 enum Command {
+    case pdQuery, selectPD(FixedPD)
     case sniff(Bool)
     case directory, download(OfflineSlot)
     case identity, start, stop, scan, queryRate, setRate(SampleRate)
     var bytes: [UInt8] {
         let body: [UInt8]
         switch self {
+        case .pdQuery: body = [5,6,1,0,0,0,0,0]
+        case .selectPD(let profile):
+            let mv = profile.rawValue * 1000
+            body = [5,6,2,0,profile.code,UInt8(truncatingIfNeeded:mv),UInt8(mv >> 8),1]
         case .sniff(let enabled): body = [12,2,enabled ? 1 : 0,0]
         case .directory: body = [8,2,0,5]
         case .download(let slot): body = [9,4,0,UInt8(slot.id),UInt8(truncatingIfNeeded: slot.count),UInt8(slot.count >> 8)]
@@ -127,7 +133,7 @@ struct Decoder {
             buffer.removeFirst(start)
             guard buffer.count >= 3 else { return events }
             let size = Int(buffer[2]) + 4
-            guard size <= 63, [1,3,4,6,12,13,0x19].contains(buffer[1]) else {
+            guard size <= 63, [1,3,4,5,6,12,13,0x19].contains(buffer[1]) else {
                 buffer.removeFirst()
                 continue
             }
@@ -184,6 +190,7 @@ struct Decoder {
             return .sample(Reading(time: time, volts: Double(u24(3*slot))/100000,
                                    amps: Double(signed)/100000, dp: mv(24+offset), dm: mv(32+offset),
                                    cc1: mv(40+offset), cc2: mv(48+offset)))
+        case (5, 21...22): return PDResponse(d).map(MeterEvent.pdResponse)
         case (6, 58) where d[1] <= 1:
             let text = string(d[2...])
             return text.isEmpty ? nil : .result(Int(d[0]), d[1] == 1, text)

@@ -18,7 +18,10 @@ public final class C2USB: MeterTransport {
     public func readOffline(_ slot: OfflineSlot?) {
         lock.withLock { archiveRequest = slot.map(ArchiveRequest.load) ?? .list }
     }
-    private var pending: Double?
+    private var pending: (time: Double, target: FixedPD?)?
+    public func requestConfirmedPD(_ target: FixedPD) {
+        lock.withLock { if !stopped && pending == nil { pending = (now,target) } }
+    }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
     public init() {}
@@ -37,7 +40,7 @@ public final class C2USB: MeterTransport {
         }
     }
     public func disconnect() { lock.withLock { stopped = true; pending = nil } }
-    public func requestConfirmedScan() { lock.withLock { pending = now } }
+    public func requestConfirmedScan() { lock.withLock { if !stopped && pending == nil { pending = (now,nil) } } }
 
     private struct Failure: LocalizedError {
         let errorDescription: String?
@@ -95,6 +98,7 @@ public final class C2USB: MeterTransport {
 
         Thread.sleep(forTimeInterval: 0.2)
         var verified = false
+        var isPro = false
         for _ in 0..<5 {
             if lock.withLock({ stopped }) { return }
             try send(.identity)
@@ -105,6 +109,7 @@ public final class C2USB: MeterTransport {
                         guard name.hasPrefix("ATK-C2") else { throw Failure("型号不匹配：\(name)") }
                         sink.yield(event)
                         verified = true
+                        isPro = name == "ATK-C2 Pro"
                     }
                 }
             } while !verified && now < until
@@ -139,6 +144,27 @@ public final class C2USB: MeterTransport {
         var lastReading = now
         var scanLock = ScanGuard()
         var scanTime: Double?
+        var manual: ManualPD?
+        var latestVolts = 0.0
+        func processManual(_ events: [MeterEvent]) throws {
+            guard let action = manual?.process(events,now:now) else { return }
+            switch action {
+            case .select(let target):
+                try lock.withLock {
+                    guard !stopped, !capturing, captureDeadline == nil, pending == nil,
+                          captureRequest == nil, archiveRequest == nil, requestedRate == nil else {
+                        manual = nil
+                        sink.yield(.manualFeedback("设备状态变化，已取消。"))
+                        return
+                    }
+                    scanTime = now
+                    try send(.selectPD(target))
+                }
+            case .finish(let message):
+                manual = nil
+                sink.yield(.manualFeedback(message))
+            }
+        }
         while !lock.withLock({ stopped }) {
             if let enabled = lock.withLock({ () -> Bool? in
                 defer { captureRequest = nil }
@@ -175,7 +201,9 @@ public final class C2USB: MeterTransport {
                 } catch { sink.yield(.offline(.failed(error.localizedDescription))) }
                 if lock.withLock({ stopped }) { return }
                 decoder = Decoder()
-                decoder.rate = try queryRate() ?? initial
+                guard let resumed = try queryRate() else { throw Failure("读取记录后无法确认采样率，请重新连接。") }
+                decoder.rate = resumed
+                sink.yield(.rate(resumed))
                 scanLock = ScanGuard()
                 try send(.start)
                 lastReading = now
@@ -220,11 +248,14 @@ public final class C2USB: MeterTransport {
                 }
             }
             var fresh = false
-            for event in try receive(1100) {
+            let events = try receive(1100)
+            try processManual(events)
+            for event in events {
                 switch event {
                 case let .sample(s):
                     fresh = true
                     lastReading = s.time
+                    latestVolts = s.volts
                     scanLock.observe(s)
                 case .capture(let enabled, _):
                     capturing = enabled
@@ -239,10 +270,11 @@ public final class C2USB: MeterTransport {
             }
             // Never enqueue a scan across a reconnect, retry a write, or send
             // from a timer. Require a new unloaded sample AFTER confirmation.
-            if let request = lock.withLock({ pending }), fresh || now-request > 2 {
+            if let request = lock.withLock({ pending }), fresh || now-request.time > 2 {
                 try lock.withLock {
                     pending = nil
-                    guard !stopped, !capturing, captureDeadline == nil, fresh, lastReading >= request, now-request <= 2,
+                    guard !stopped, !capturing, captureDeadline == nil, fresh, lastReading >= request.time, now-request.time <= 2,
+                          request.target == nil || (isPro && (4...5.5).contains(latestVolts)),
                           scanLock.ready(at: now), now - (scanTime ?? -.infinity) > 120 else {
                         sink.yield(.scanDenied)
                         return
@@ -250,7 +282,12 @@ public final class C2USB: MeterTransport {
                     scanTime = now
                     scanLock = ScanGuard()
                     sink.yield(.scanSent)
-                    try send(.scan)
+                    if let target = request.target {
+                        manual = ManualPD(target, at:now)
+                        try send(.pdQuery)
+                    } else {
+                        try send(.scan)
+                    }
                 }
             }
             if !capturing && captureDeadline == nil && now-lastReading > 5 && now-(scanTime ?? -.infinity) > 120 {

@@ -80,6 +80,10 @@ struct Classic: ButtonStyle {
                 Button("实时监测") { monitor.page = .live }.keyboardShortcut("1")
                 Button("历史记录") { monitor.page = .history }.keyboardShortcut("2")
                 Button("协议检测") { monitor.page = .scan }.keyboardShortcut("3")
+                Button("PD 分析") { monitor.page = .pd }.keyboardShortcut("4")
+                Button("对比报告") { monitor.page = .compare }.keyboardShortcut("5")
+                Button("工具") { monitor.page = .accessories }.keyboardShortcut("6")
+                Button("纹波") { monitor.page = .ripple }.keyboardShortcut("7")
             }
         }
     }
@@ -101,7 +105,7 @@ struct Dashboard: View {
                 }
                 Spacer()
                 if m.capturing { Button("PD 抓包中…") { m.page = .pd } }
-                Text(m.status).lineLimit(1).foregroundStyle(Color.muted)
+                if let link = m.link { Text(link.label).foregroundStyle(Color.muted) }
                 Button("设备管理…") { showDevices = true }
                     .sheet(isPresented: $showDevices) { DevicesPanel(m: m, list: bluetooth) }
             }.bar()
@@ -143,6 +147,7 @@ struct Dashboard: View {
                     .frame(maxWidth: .infinity).padding(4).background(Color.orange.opacity(0.2))
             }
             switch m.page {
+            case .ripple: RippleView(m:m)
             case .accessories: AccessoryView(m: m)
             case .compare: ComparisonPage(m: m)
             case .pd: PDView(m: m)
@@ -228,7 +233,7 @@ struct LiveView: View {
             } else {
                 VStack(spacing:8) {
                     Text(m.status).font(.headline)
-                    if m.link == nil { Text("将测试仪 PC USB 口连接至 Mac，关闭占用设备的其他程序。") }
+                    if m.link == nil { Text("将测试仪 PC USB 口连接至 Mac，或在右上角「设备管理」中搜索蓝牙仪表。") }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).insetBox()
             }
         }.padding(6)
