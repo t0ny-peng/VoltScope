@@ -1,4 +1,4 @@
-# VoltScope 1.5
+# VoltScope 1.6
 
 [![CI](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml)
 [下载最新版本](https://github.com/t0ny-peng/VoltScope/releases/latest)
@@ -39,7 +39,7 @@
 - 实时数据以 Mac 收包时刻为时间基准。2 至 200 SPS 每帧只取第一组。500 和 1000 SPS 每帧解码四组，帧内时间按档位和接收间隔估算。USB 调度和系统负载会产生时间抖动，不能保证长期采集无丢帧。应用刷新与采样分开，界面约每秒刷新十次。
 - 功率为电压乘带符号电流。电量和能量按连接期间的读数梯形积分，跳过至少 2 秒的数据中断，每次重新连接清零。显示精度不等于仪表精度。CC1 和 CC2 的引脚次序未独立校准。
 - CSV 写入所有选定数据点。长记录的概览按区间保留极值，悬停显示绘图点。全程统计使用全部完整记录行，平均值为算术平均。
-- 尚未实现蓝牙。新增连接方式时，实现 [MeterTransport](Sources/MeterCore/Protocol.swift)，在 Monitor 的构造器注入连接工厂。各连接方式自行解码成 MeterEvent，默认应按硬件能力决定是否提供主动扫描。USB 的 VID/PID、端点、收发和发送前检查集中在 [C2USB.swift](Sources/MeterCore/C2USB.swift)。
+- 支持 CoreBluetooth 只读采集。在「设备管理」断开 USB，再搜索并选择 C2、ATK 或 BLE03 设备。仅在点击搜索后申请权限。蓝牙按回复速度取每帧最新值，最高轮询 20 次/秒，不支持 USB 调档、表内记录导入及主动控制。协议参考 [atk-c2](https://github.com/bruno-ntmr/atk-c2)。新增连接方式时，实现 [MeterTransport](Sources/MeterCore/Protocol.swift)，在 Monitor 的构造器注入连接工厂。各连接方式自行解码成 MeterEvent，默认应按硬件能力决定是否提供主动扫描。USB 的 VID/PID、端点、收发和发送前检查集中在 [C2USB.swift](Sources/MeterCore/C2USB.swift)。
 
 ## 构建和验证
 
@@ -70,12 +70,12 @@ swift test -c release --parallel --num-workers 2
 
 ## 自动构建与发布
 
-GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.5` 或 `v1.5.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
+GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.6` 或 `v1.6.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
 
-将两个文件下载到同一目录后，可按以下方式校验 v1.5。
+将两个文件下载到同一目录后，可按以下方式校验 v1.6。
 
 ```sh
-shasum -a 256 -c VoltScope-v1.5-macOS-arm64.zip.sha256
+shasum -a 256 -c VoltScope-v1.6-macOS-arm64.zip.sha256
 ```
 
 ## 资料

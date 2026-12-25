@@ -423,3 +423,24 @@ extension MonitorTests {
         XCTAssertEqual(m.events.count, 4)
     }
 }
+
+extension MonitorTests {
+    func testEveryPageFillsWindowWithoutHardware() async {
+        let s = Session()
+        defer { s.finish() }
+        for page in Page.allCases {
+            s.monitor.page = page
+            for warning in [true, false] {
+                s.monitor.warning = warning
+                for size in [CGSize(width: 1040, height: 706), CGSize(width: 1863, height: 1208)] {
+                    let renderer = ImageRenderer(content: Dashboard(m: s.monitor))
+                    renderer.proposedSize = ProposedViewSize(size)
+                    var actual = CGSize.zero
+                    renderer.render { measured, _ in actual = measured }
+                    XCTAssertEqual(actual.width, size.width, accuracy: 0.01, "\(page) \(warning)")
+                    XCTAssertEqual(actual.height, size.height, accuracy: 0.01, "\(page) \(warning)")
+                }
+            }
+        }
+    }
+}

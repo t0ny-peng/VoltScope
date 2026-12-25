@@ -248,9 +248,11 @@ struct RecordingFile: Hashable {
         }
     }
 
-    func connect() {
+    func connect(using selected: MeterTransport? = nil) {
         guard link == nil else { return }
-        let device = makeLink()
+        let device = selected ?? makeLink()
+        name = "ATK C2"
+        firmware = ""
         rate = nil
         requested = nil
         link = device

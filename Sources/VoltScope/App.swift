@@ -87,6 +87,8 @@ struct Classic: ButtonStyle {
 
 struct Dashboard: View {
     @ObservedObject var m: Monitor
+    @StateObject private var bluetooth = BluetoothList()
+    @State private var showDevices = false
     @State private var showRules = false
     @State private var selecting = false
     var body: some View {
@@ -97,13 +99,18 @@ struct Dashboard: View {
                         Label(page.rawValue,systemImage:page.symbol).fontWeight(m.page == page ? .bold : .regular)
                     }.buttonStyle(Classic(selected:m.page == page))
                 }
-                Divider().frame(height:22).padding(.horizontal,3)
+                Spacer()
+                Text(m.status).lineLimit(1).foregroundStyle(Color.muted)
+                Button("设备管理…") { showDevices = true }
+                    .sheet(isPresented: $showDevices) { DevicesPanel(m: m, list: bluetooth) }
+            }.bar()
+            HStack(spacing: 6) {
                 Button { m.link == nil ? m.connect() : m.disconnect() } label: {
-                    Label(m.link == nil ? "连接" : "断开",systemImage:"cable.connector")
+                    Label(m.link == nil ? "连接 USB" : "断开",systemImage:"cable.connector")
                 }.disabled(m.scanning || m.requested != nil)
-                Text("采样率")
+                Text(m.link is BluetoothLink ? "蓝牙轮询" : "采样率")
                 Picker("采样率", selection: Binding<SampleRate?>(get:{ m.requested ?? m.rate },set:{ if let r = $0 { m.changeRate(r) } })) {
-                    if m.rate == nil { Text("—").tag(nil as SampleRate?) }
+                    if m.rate == nil { Text(m.link is BluetoothLink ? "自动" : "—").tag(nil as SampleRate?) }
                     ForEach(m.link?.sampleRates ?? [],id:\.self) { r in Text("\(r.rawValue) SPS").tag(Optional(r)) }
                 }.labelsHidden().frame(width:105).disabled(!m.rateEnabled)
                     .help("更改仪表采样率。切换时短暂停流并清空实时缓冲，记录或协议检测期间锁定。")
