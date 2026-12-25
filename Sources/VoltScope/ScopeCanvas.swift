@@ -56,21 +56,29 @@ struct ScopeCanvas: View {
             let visible = trace.points.slice(range)
             let points = envelope(Array(visible),buckets:Int(width))
             rule(0,start+row,size.width,start+row,.edge)
-            label(c.code+" / "+c.unit,left-8,top+h/2,c.tint,.trailing)
+            label(c.code+"/"+c.unit,6,top+h/2,c.tint,.leading)
             guard let stats = TraceStats(points[...]) else {
                 label("此区间无采样点",left+width/2,top+h/2); continue
             }
-            let mid = (stats.low+stats.high)/2
-            let radius = max((stats.high-stats.low)*0.56,0.00005)
-            func pos(_ p:Point) -> CGPoint {
-                CGPoint(x:x(p.x),y:top+h*0.5*(1-(p.y-mid)/radius))
+            guard let scale = VerticalScale(low: stats.low, high: stats.high) else {
+                label("数值超出绘图范围",left+width/2,top+h/2); continue
             }
-            for j in 0...4 {
-                let py = top+h*Double(j)/4
-                if grid { rule(left,py,left+width,py,faint,j%2==1) }
+            func y(_ value: Double) -> Double { top + h * (1 - scale.fraction(value)) }
+            func pos(_ p:Point) -> CGPoint {
+                CGPoint(x:x(p.x),y:y(p.y))
+            }
+            let divisions = scale.ticks.count - 1
+            let spacing = h / Double(divisions)
+            let origin = scale.ticks.firstIndex(of: 0) ?? 0
+            let labelStride = max(1, Int(ceil(14 / spacing)))
+            for (j, value) in scale.ticks.enumerated() {
+                let py = y(value)
+                let edge = j == 0 || j == divisions
+                if grid { rule(left,py,left+width,py,value == 0 ? .edge : faint,!edge && value != 0) }
                 rule(left-4,py,left,py,.muted)
-                if j == 0 || j == 4 || (j != 2 && h > 100) {
-                    label(number(mid+radius*(1-Double(j)/2),5),left-8,py,.muted,.trailing)
+                let fits = min(j, divisions - j) >= labelStride
+                if edge || (fits && (j - origin).isMultiple(of: labelStride)) {
+                    label(number(value,scale.digits),left-8,py,.muted,.trailing)
                 }
             }
             var line = Path()

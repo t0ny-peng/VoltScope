@@ -41,7 +41,8 @@ struct Scope: View {
     @State private var handle = 0
     @State private var grid = true
     @State private var dots = false
-    private let left = 92.0, right = 18.0
+    // Reserve separate columns for the channel name and numeric ticks.
+    private let left = 128.0, right = 18.0
 
     var data: [Trace] { frozen ?? traces }
     var source: [Point] { data.first?.points ?? [] }

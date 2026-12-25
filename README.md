@@ -1,4 +1,4 @@
-# VoltScope 1.3
+# VoltScope 1.4
 
 [![CI](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml)
 [下载最新版本](https://github.com/t0ny-peng/VoltScope/releases/latest)
@@ -11,7 +11,7 @@
 2. 在 [Releases](https://github.com/t0ny-peng/VoltScope/releases/latest) 下载 macOS arm64 ZIP，解压并将 `VoltScope.app` 拖入「应用程序」。需要 Apple Silicon 和 macOS 26 或更高版本。应用采用临时签名，未经 Apple 公证，系统可能会阻止首次打开。也可以按下方说明从源码构建。
    如果首次打开时提示无法验证开发者，请先确认文件来源并按下文校验 SHA-256。确认信任该版本后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 前往「系统设置 → 隐私与安全性」，为 VoltScope 选择「仍要打开」。
    启动应用后会自动查询型号并开始测量。插线较晚或连接中断时，点工具栏的「连接」。
-3. 各通道纵轴独立缩放。点击电压、电流或功率读数可单独显示该曲线，再点一次恢复。悬停查看各时间点。冻结仅暂停波形显示，顶部数字与记录继续更新。
+3. 实时波形和历史曲线的纵轴按通道独立缩放，刻度间隔采用 1、2、5 及其十进制倍数。当前窗口的读数都非负时，纵轴下限不会低于零。真实负值仍会显示，刻度取整不影响采样、统计和 CSV。点击电压、电流或功率读数可单独显示该曲线，再点一次恢复。悬停查看各时间点。冻结仅暂停波形显示，顶部数字与记录继续更新。
 4. 在「记录通道」勾选所需列，点「开始记录」。记录以最近一次有效读数为起点。停止记录后，在「历史记录」选择文件和通道，可框选、平移和测量。
 5. CSV 保存在 `~/Library/Application Support/VoltScope/Recordings/`。可在历史页导出副本或在访达中定位。文件名包含 Mac 本地开始时间，第一列是相对秒数。历史曲线使用 VoltScope 格式的 CSV，不读取表内离线槽位。
 6. 手动添加、移除或替换 CSV 后，在「历史记录」点「刷新」（⌘R）。应用会扫描记录目录及其子文件夹，保留仍存在的选中项，并重新读取当前曲线。正在写入的记录会在停止后显示。
@@ -70,12 +70,12 @@ swift test -c release --parallel --num-workers 2
 
 ## 自动构建与发布
 
-GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.3` 或 `v1.3.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
+GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.4` 或 `v1.4.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
 
-将两个文件下载到同一目录后，可按以下方式校验 v1.3。
+将两个文件下载到同一目录后，可按以下方式校验 v1.4。
 
 ```sh
-shasum -a 256 -c VoltScope-v1.3-macOS-arm64.zip.sha256
+shasum -a 256 -c VoltScope-v1.4-macOS-arm64.zip.sha256
 ```
 
 ## 资料
