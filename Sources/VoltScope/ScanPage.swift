@@ -3,70 +3,138 @@ import MeterCore
 
 struct ScanPage: View {
     @ObservedObject var m: Monitor
-    @State private var confirmed = false
-    @State private var showAlert = false
     @State private var target: FixedPD?
-    private var ready: Bool { target == nil ? m.canScan : m.canTrigger }
-    private var action: String { target.map { "请求 PD \($0.rawValue) V" } ?? "自动检测快充协议" }
+    @State private var confirmed = false
+    @State private var prompt: Action?
+
+    private enum Action: Identifiable {
+        case connect, select(FixedPD), scan
+        var id: String { title }
+        var title: String {
+            switch self {
+            case .connect: "连接 PD 并读取档位"
+            case .select(let p): "调压至 \(p.rawValue) V"
+            case .scan: "自动检测所有快充协议"
+            }
+        }
+    }
+
+    private func allowed(_ action: Action) -> Bool {
+        guard confirmed, m.page == .scan else { return false }
+        switch action {
+        case .connect: return m.canConnectPD
+        case .select(let value): return target == value && m.canSelectPD(value)
+        case .scan: return m.canScan
+        }
+    }
+
+    private var statusText: String {
+        if m.endingPD { return "正在停止 App 控制…" }
+        switch m.pdStatus {
+        case .idle:
+            if m.canScan && !m.canConnectPD { return "需通过 USB 连接 C2 Pro，测量端应接近 0 V 或 5 V。" }
+            return "连接后由仪表与充电器协商。空载时可从 0 V 开始。"
+        case .connecting: return "正在连接，等待仪表报告 PD 档位…"
+        case .stabilizing(_,let p): return "等待读数稳定在 \(p.rawValue) V，连续 3 秒空载后开放选档…"
+        case .ready(_,let p):
+            if m.requested != nil { return "切换采样率后将重新核实 \(p.rawValue) V。" }
+            if m.journal != nil || m.armed { return "已核实 \(p.rawValue) V。请先停止记录或取消自动等待，再调压。" }
+            return "已核实 \(p.rawValue) V，可记录或切换采样率。换档前请重新勾选空载。"
+        case .selecting(let p): return "已请求 \(p.rawValue) V，等待仪表应答和电压回读…"
+        case .ended(let reason): return reason
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("高压危险 · 必须先拔掉所有受电设备", systemImage: "exclamationmark.triangle.fill")
-                .font(.title2.bold()).foregroundStyle(Color.signal)
-            Text("自动检测和手动调压可能切换快充电压，可能烧毁手机、电脑或其他负载，甚至引发火灾。")
-                .font(.headline)
-            Text("仅保留输入端的待测充电器，以及专用 PC USB 口到 Mac 的数据线。输出端必须完全空置。即使电流显示为零，也无法证明设备已拔掉。")
+        VStack(alignment:.leading,spacing:9) {
+            HStack {
+                Label("高压危险 · 必须先拔掉所有受电设备", systemImage:"exclamationmark.triangle.fill")
+                    .font(.title3.bold()).foregroundStyle(Color.signal)
+                Spacer()
+                Text("实测").foregroundStyle(Color.muted)
+                Text(m.live.map { "\(number($0.volts,3)) V     \(number($0.amps*1000,2)) mA" } ?? "— V     — mA")
+                    .font(.system(size:17,weight:.semibold,design:.monospaced))
+            }
+            Text("只保留输入端充电器和专用 PC 口的数据线。其他接口必须拔空，高压可能烧毁设备或引发火灾。零电流不能证明已拔空。")
                 .fixedSize(horizontal:false,vertical:true)
             Divider()
             HStack {
-                Text(m.live.map { "\(number($0.volts, 3)) V   ·   \(number($0.amps*1000,2)) mA" } ?? "— V   ·   — mA")
-                    .monospacedDigit().bold()
+                Toggle("我已拔掉全部负载，操作期间不会接入设备",isOn:$confirmed)
+                    .toggleStyle(.checkbox).disabled(!canConfirm)
                 Spacer()
                 Text(m.scanMessage).foregroundStyle(m.canScan ? Color.muted : Color.signal)
             }
-            HStack {
-                Picker("操作",selection:$target) {
-                    Text("自动检测").tag(nil as FixedPD?)
-                    ForEach(FixedPD.allCases,id:\.self) { p in
-                        Text("PD 固定 \(p.rawValue) V").tag(Optional(p))
-                    }
-                }.frame(width:176).disabled(m.scanning || m.warning)
-                Toggle("我已拔掉所有负载，并确认检测期间不会接入设备", isOn: $confirmed)
-                    .toggleStyle(.checkbox).disabled(!ready)
-                Spacer()
-                Button(action + "…") { showAlert = true }
-                    .buttonStyle(Classic()).tint(.red)
-                    .disabled(!confirmed || !ready)
-            }
-        }.frame(maxWidth:.infinity,alignment:.leading).panel()
-        .overlay(Rectangle().stroke(Color.signal.opacity(0.55)))
-        .onChange(of: target) { _,_ in confirmed = false; showAlert = false }
-        .onChange(of: ready) { _, ready in if !ready { confirmed = false; showAlert = false } }
-        .alert("最后确认：输出端已完全拔空？", isPresented: $showAlert) {
-            Button("取消", role: .cancel) { confirmed = false }
-            Button("已拔空，" + action, role: .destructive) {
-                if confirmed && ready {
-                    if let target { m.confirmPD(target) } else { m.confirmScan() }
-                }
-                confirmed = false
-            }.disabled(!ready || !confirmed)
-        } message: {
-            Text("\(action)可能产生危险高压并烧毁设备。启动后，退出应用或断开数据线都不能保证终止检测。请观察表端状态，结束后断开充电器并确认输出无电压，再接入负载。")
+        }.panel(12).overlay(Rectangle().stroke(Color.signal.opacity(0.55)))
+        .onChange(of:target) { _,_ in resetConfirmation() }
+        .onChange(of:m.pdStatus) { _,_ in target = nil; resetConfirmation() }
+        .onChange(of:canConfirm) { _,available in if !available { resetConfirmation() } }
+        .alert(item:$prompt) { action in
+            Alert(title:Text("最后确认 · " + action.title),
+                  message:Text("输出端已完全拔空？\(action.title)会改变供电状态，可能产生危险高压。退出 App 或拔掉数据线不能保证断电。"),
+                  primaryButton:.destructive(Text("已拔空，" + action.title)) {
+                      if allowed(action) {
+                          switch action {
+                          case .connect: m.connectPD()
+                          case .select(let value): m.confirmPD(value)
+                          case .scan: m.confirmScan()
+                          }
+                      }
+                      resetConfirmation()
+                  },secondaryButton:.cancel(Text("取消")) { resetConfirmation() })
         }
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text("PD 手动调压").bold()
+                Divider()
+                Text(statusText).foregroundStyle(m.pdStatus.active ? Color.navy : Color.muted)
+                Spacer()
+                Button("连接 PD…") { prompt = .connect }.disabled(!allowed(.connect))
+                Button("退出 PD 控制") { m.endPD() }.disabled(!m.pdStatus.active || m.endingPD)
+            }.bar()
+            HStack(spacing:8) {
+                Text("可用固定档").bold()
+                if m.pdStatus.profiles.isEmpty {
+                    Text(m.pdStatus.active ? "等待本次连接返回档位" : "尚未连接 PD").foregroundStyle(Color.muted)
+                }
+                ForEach(m.pdStatus.profiles,id:\.self) { p in
+                    Button { target = p } label: {
+                        Text("\(p.rawValue) V").monospacedDigit().frame(width:45)
+                    }.buttonStyle(Classic(selected:target == p)).disabled(!m.canSelectPD(p))
+                }
+                Spacer()
+                Text(target.map { "待确认  \($0.rawValue) V" } ?? "未选择").bold().foregroundStyle(Color.navy)
+                Button("确认调压…") { if let target { prompt = .select(target) } }
+                    .disabled(target.map { !allowed(.select($0)) } ?? true)
+            }.padding(.horizontal,10)
+            Text("选择档位不会改变电压。退出仅停止 App 控制，不会自动降压。请在仪表上按返回键退出 PD，断开充电器并确认输出无电压。")
+                .foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+                .padding(.horizontal,10).padding(.bottom,10)
+        }.insetBox()
+
         if m.warning {
             HStack {
-                Text("请勿接负载！计时结束不代表安全。请检查表端，确认检测结束、断开充电器并核实输出已无电压。")
-                    .fixedSize(horizontal:false,vertical:true).foregroundStyle(Color.signal)
+                Text("严禁接入负载。确认仪表已退出触发、充电器已断开、输出无电压后再解除警告。").bold()
                 Spacer()
-                Button("已断电并核实") { m.clearWarning() }.disabled(!m.mayClear)
-            }
+                if !m.pdStatus.active {
+                    Button("已断电并核实") { m.clearWarning() }.disabled(!m.mayClear)
+                }
+            }.padding(8).foregroundStyle(Color.signal).insetBox(.yellow.opacity(0.22))
         }
-        VStack(alignment:.leading,spacing:12) {
-            Text("测试仪返回的结果").font(.headline)
-            if let message = m.manualMessage { Text(message).bold().foregroundStyle(Color.signal) }
-            if target != nil { Text("仅适用于 USB 连接的 C2 Pro，需 4–5.5 V 空载。仅在确认支持该固定档后请求一次。不会自动恢复至 5 V。") }
+        VStack(spacing:0) {
+            HStack {
+                Text("自动协议检测").bold()
+                Divider()
+                Text("将尝试多种快充电压，不能与 PD 手动调压同时使用。").foregroundStyle(Color.muted)
+                Spacer()
+                Button("自动检测快充协议…") { prompt = .scan }.disabled(!allowed(.scan))
+            }.bar()
             if m.results.isEmpty {
-                Text(m.warning ? "尚无结果，请以测试仪显示为准。" : "等待手动启动。进入此页不会触发检测。")
-                    .foregroundStyle(Color.muted).frame(maxWidth:.infinity,maxHeight:.infinity)
+                if let latest = m.live, !m.waveformSamples.isEmpty {
+                    VoltageHistory(samples:m.waveformSamples, end:latest.time).padding(10)
+                } else {
+                    Text("暂无实时读数或自动检测结果")
+                        .foregroundStyle(Color.muted).frame(maxWidth:.infinity,maxHeight:.infinity)
+                }
             } else {
                 ScrollView {
                     LazyVStack {
@@ -77,11 +145,59 @@ struct ScanPage: View {
                                 Text(r.text).textSelection(.enabled)
                                 Spacer()
                                 Text(r.supported ? "支持" : "未检出").foregroundStyle(Color.muted)
-                            }.padding(.vertical,4)
+                            }.padding(5)
                         }
                     }
                 }
             }
-        }.panel()
+        }.insetBox()
+    }
+    private var canConfirm: Bool { m.canScan || (target.map { m.canSelectPD($0) } ?? false) }
+    private func resetConfirmation() { confirmed = false; prompt = nil }
+}
+
+private struct VoltageHistory: View {
+    let samples: ArraySlice<Reading>
+    let end: Double
+
+    var body: some View {
+        let data = samples.suffix(from:samples.lastIndex(where:{ $0.time < end-10 }).map { $0+1 } ?? samples.startIndex)
+        let low = data.map(\.volts).min() ?? 0
+        let high = data.map(\.volts).max() ?? 0
+        let top = [6.0,10,15,20,25,50].first { $0 >= high } ?? max(high,50)
+        VStack(spacing:4) {
+            HStack {
+                Text("VBUS / V    最近 10 秒").bold().foregroundStyle(Color.navy)
+                Spacer()
+                Text("最低 \(number(low,3)) V     最高 \(number(high,3)) V").monospacedDigit()
+            }
+            Canvas { context,size in
+                let width = max(1,size.width-65), height = max(1,size.height-36)
+                func point(_ t:Double, _ v:Double) -> CGPoint {
+                    CGPoint(x:40+width*(1+(t-end)/10),y:10+height*(1-v/top))
+                }
+                var grid = Path()
+                for i in 0...5 {
+                    let value = Double(i)*top/5
+                    let t = end + Double(i*2-10)
+                    let left = point(end-10,value), base = point(t,0)
+                    grid.move(to:left); grid.addLine(to:point(end,value))
+                    grid.move(to:base); grid.addLine(to:point(t,top))
+                    context.draw(Text(number(value,top==6 ? 1 : 0)).monospacedDigit(),
+                                 at:CGPoint(x:33,y:left.y),anchor:.trailing)
+                    context.draw(Text(i==5 ? "现在" : "\(i*2-10) s"),at:CGPoint(x:base.x,y:base.y+14))
+                }
+                context.stroke(grid,with:.color(.edge.opacity(0.45)),lineWidth:0.7)
+                var trace = Path()
+                var last: Double?
+                for s in data {
+                    let p = point(s.time,s.volts)
+                    if let last, s.time-last <= 1.25 { trace.addLine(to:p) }
+                    else { trace.move(to:p) }
+                    last = s.time
+                }
+                context.stroke(trace,with:.color(Channel.voltage.tint),lineWidth:1.35)
+            }
+        }
     }
 }

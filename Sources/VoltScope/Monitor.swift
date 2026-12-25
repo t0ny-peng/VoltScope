@@ -1,6 +1,10 @@
 import SwiftUI
 import MeterCore
 
+enum MeasurementReset {
+    case all, waveform, totals
+}
+
 enum Page: String, CaseIterable {
     case live = "实时监测", history = "历史记录", scan = "协议检测", pd = "PD 分析", compare = "对比报告", accessories = "工具", ripple = "纹波"
     var symbol: String {
@@ -42,8 +46,41 @@ struct RecordingFile: Hashable {
     @Published var page = Page.live
     @Published var rate: SampleRate?
     @Published var requested: SampleRate?
-    var rateEnabled: Bool {
-        live != nil && idle && !warning && rate != nil
+    // A warning must block further power control, but it does not invalidate
+    // passive readings. During manual PD only a verified, fresh output qualifies.
+    private var measurementBlock: String? {
+        if link == nil { return "未连接仪表" }
+        if pending { return "正在启动自动检测" }
+        if cooldown > 0 { return "自动检测保护剩余 \(cooldown) 秒" }
+        if capturing { return "请先停止 PD 监听" }
+        if readingOffline { return "正在导入表内记录" }
+        if requested != nil { return "正在切换采样率" }
+        if endingPD { return "正在退出 PD 控制" }
+        switch pdStatus {
+        case .connecting: return "正在连接 PD"
+        case .selecting: return "等待仪表确认电压"
+        case .stabilizing: return "等待 PD 电压稳定"
+        case .ready(_, let output):
+            guard let s = live, (0...1.25).contains(now() - s.time),
+                  output.matches(s.volts), abs(s.amps) < 0.005 else {
+                return "等待有效的 PD 空载读数"
+            }
+        case .idle, .ended: break
+        }
+        return live == nil ? "等待实时读数" : nil
+    }
+    var rateDisabledReason: String? {
+        if link?.sampleRates.isEmpty == true { return "此连接不支持切换采样率" }
+        if journal != nil { return "请先停止记录" }
+        if armed { return "请先取消自动等待" }
+        if let reason = measurementBlock { return reason }
+        return rate == nil ? "等待读取仪表采样率" : nil
+    }
+    var rateEnabled: Bool { rateDisabledReason == nil }
+    var recordingDisabledReason: String? {
+        if journal != nil { return "正在记录" }
+        if channels.isEmpty { return "请先选择记录通道" }
+        return measurementBlock
     }
     func changeRate(_ choice: SampleRate) {
         guard rateEnabled, choice != rate, let link, link.sampleRates.contains(choice) else { return }
@@ -69,8 +106,8 @@ struct RecordingFile: Hashable {
         capturePending = true
         usb.capture(captureHz == 0)
     }
-    var idle: Bool { !capturing && !readingOffline && !armed && !scanning && requested == nil && journal == nil }
-    var canArm: Bool { idle && live != nil && !channels.isEmpty }
+    var idle: Bool { !pdStatus.active && !capturing && !readingOffline && !armed && !scanning && requested == nil && journal == nil }
+    var canArm: Bool { !armed && recordingDisabledReason == nil }
     var canReadOffline: Bool { idle && !warning && link is C2USB && live != nil }
 
     func configure(_ settings: RecordingRules, arm: Bool) {
@@ -157,11 +194,33 @@ struct RecordingFile: Hashable {
     private let defaults: UserDefaults
     private let now: () -> Double
     private var scanGuard = ScanGuard()
-    private var lastScan: Double?
+    private var lastAutoScan: Double?
     private var recordStart = 0.0
     private var lastDraw = 0.0
     private(set) var samples: [Reading] = []
     private(set) var energy = 0.0, charge = 0.0
+    private var startNewIntegral = false
+    @Published private(set) var waveformRevision = 0
+    private var waveformStart = 0
+
+    // A display reset must not interrupt live readouts, rate estimation,
+    // safety checks, or the stream being written to an active journal.
+    var waveformSamples: ArraySlice<Reading> { samples[waveformStart...] }
+
+    func resetMeasurements(_ scope: MeasurementReset) {
+        if scope != .waveform {
+            energy = 0
+            charge = 0
+            startNewIntegral = true
+        }
+        if scope == .all { started = nil }
+        if scope != .totals {
+            waveformStart = samples.count
+            waveformRevision += 1
+        } else {
+            objectWillChange.send()
+        }
+    }
     private(set) var recorded = 0
     private(set) var started: Double?
     var elapsed: Double { max(0, (samples.last?.time ?? clock) - (started ?? clock)) }
@@ -175,16 +234,23 @@ struct RecordingFile: Hashable {
         guard live != nil, let a = tail.first, let b = tail.last, b.time > a.time else { return nil }
         return Double(tail.count-1)/(b.time-a.time)
     }
-    var scanning: Bool { pending || clock-(lastScan ?? -.infinity) < 120 }
+    private func resetAutoCooldown() {
+        lastAutoScan = now()
+        defaults.set(Date().addingTimeInterval(120), forKey: "autoScanDeadline")
+    }
+    var cooldown: Int {
+        guard let lastAutoScan else { return 0 }
+        return Int(ceil(max(0,120 - (max(clock,now()) - lastAutoScan))))
+    }
+    var scanning: Bool { pending || cooldown > 0 }
     var canScan: Bool {
         link?.supportsScan == true && idle && !warning &&
         live != nil && scanGuard.ready(at: now())
     }
     var scanMessage: String {
         if pending { return "等待新的空载读数…" }
-        if let lastScan, scanning {
-            return "检测请求已发出 · 还需等待 \(Int(max(0,120-clock+lastScan))) 秒才能再次检测"
-        }
+        if pdStatus.active { return "PD 控制期间严禁接入负载。" }
+        if cooldown > 0 { return "自动检测保护剩余 \(cooldown) 秒。" }
         if warning { return "请先完成断电检查。" }
         if link?.supportsScan == false { return "蓝牙仅支持读取，请改用 USB。" }
         if capturing { return "请先停止 PD 监听。" }
@@ -208,6 +274,10 @@ struct RecordingFile: Hashable {
         self.makeLink = makeLink
         if let data = defaults.data(forKey: "recordingRules"), let settings = try? JSONDecoder().decode(RecordingRules.self, from: data) { rules = settings }
         warning = defaults.bool(forKey: "scanUnverified")
+        if warning, let deadline = defaults.object(forKey: "autoScanDeadline") as? Date {
+            let remaining = min(120,deadline.timeIntervalSinceNow)
+            if remaining > 0 { lastAutoScan = clock - (120 - remaining) }
+        }
         refresh()
     }
 
@@ -277,9 +347,7 @@ struct RecordingFile: Hashable {
         link = device
         status = "正在连接…"
         samples = []
-        started = nil
-        energy = 0
-        charge = 0
+        resetMeasurements(.all)
         passive = "等待识别"
         scanGuard = ScanGuard()
         Task {
@@ -290,6 +358,7 @@ struct RecordingFile: Hashable {
                     rate = value
                     requested = nil
                     samples.removeAll(keepingCapacity: true)
+                    waveformStart = 0
                     scanGuard = ScanGuard()
                 case let .rateFailed(message):
                     requested = nil
@@ -300,9 +369,10 @@ struct RecordingFile: Hashable {
                     if text != passive { passive = text }
                 case let .sample(s): ingest(s)
                 case .pdResponse: break
-                case .manualFeedback(let text):
-                    lastScan = now()
-                    manualMessage = text
+                case .pdStatus(let state):
+                    guard pdStatus.active else { break }
+                    if !endingPD || !state.active { pdStatus = state }
+                    if !state.active { endingPD = false }
                 case .capture(let enabled, let hz):
                     if !enabled && capturePending && captureHz == 0 { error = "设备未能启用 PD 抓包。" }
                     capturePending = false
@@ -313,19 +383,19 @@ struct RecordingFile: Hashable {
                 case .offline(let result): acceptOffline(result)
                 case .scanSent:
                     pending = false
-                    lastScan = now()
+                    resetAutoCooldown()
                     results = []
                 case .scanDenied:
-                    manualMessage = nil
                     pending = false
                     error = "未通过发送前检查，已取消检测。"
                 case let .result(n, supported, text):
                     markHazard()
-                    lastScan = now()
+                    resetAutoCooldown()
                     results.append(Detection(index: n, supported: supported, text: text))
                 case let .closed(message):
                     endRecording()
-                    if manualMessage != nil { manualMessage = "已断开，输出状态未知。" }
+                    if pdStatus.active { pdStatus = .ended("USB 已断开，输出状态未知。") }
+                    endingPD = false
                     capturePending = false
                     captureHz = 0
                     readingOffline = false
@@ -346,17 +416,20 @@ struct RecordingFile: Hashable {
     private func ingest(_ s: Reading) {
         if status != "已连接" { status = "已连接" }
         scanGuard.observe(s)
-        if let prior = samples.last {
+        if !startNewIntegral, let prior = samples.last {
             let dt = s.time-prior.time
             if dt > 0 && dt < 2 {
                 energy += (s.watts+prior.watts)*dt/7200
                 charge += (s.amps+prior.amps)*dt/7.2
             }
         }
+        startNewIntegral = false
         if started == nil { started = s.time }
         samples.append(s)
         if s.time - (samples.first?.time ?? 0) > 65 {
+            let count = samples.count
             samples.removeAll { $0.time < s.time-60 }
+            waveformStart = max(0, waveformStart - (count - samples.count))
         }
         if let journal {
             do { try journal.append(s); recorded += 1 }
@@ -370,7 +443,7 @@ struct RecordingFile: Hashable {
     }
 
     func beginRecording() {
-        guard let sample = live, !capturing, !readingOffline, journal == nil, !scanning, requested == nil else { return }
+        guard recordingDisabledReason == nil, let sample = live else { return }
         do {
             let new = try Journal(directory: recordingFolder, channels: channels)
             try new.append(sample)
@@ -400,30 +473,51 @@ struct RecordingFile: Hashable {
             defaults.set(true, forKey: "scanUnverified")
         }
     }
-    @Published private(set) var manualMessage: String?
-    var canTrigger: Bool {
-        canScan && link is C2USB && name == "ATK-C2 Pro" && (4...5.5).contains(live?.volts ?? 0)
+    @Published private(set) var pdStatus = PDStatus.idle
+    @Published private(set) var endingPD = false
+
+    var canConnectPD: Bool {
+        guard canScan, link is PDTransport, name == "ATK-C2 Pro", let v = live?.volts else { return false }
+        return v < 0.5 || FixedPD.v5.matches(v)
+    }
+    func connectPD() {
+        guard canConnectPD, let usb = link as? PDTransport else { return }
+        markHazard()
+        pdStatus = .connecting
+        results = []
+        usb.connectPD()
+    }
+    func canSelectPD(_ target: FixedPD) -> Bool {
+        guard case .ready(let list, let current) = pdStatus else { return false }
+        return warning && link is PDTransport && name == "ATK-C2 Pro"
+            && list.contains(target) && current != target && measurementBlock == nil
+            && !armed && journal == nil
     }
     func confirmPD(_ target: FixedPD) {
-        guard canTrigger, let usb = link as? C2USB else { error = "当前状态不允许手动调压。"; return }
-        markHazard()
-        pending = true
-        manualMessage = "准备请求 PD \(target.rawValue) V。查询档位后将再次核对空载条件。"
+        guard canSelectPD(target), let usb = link as? PDTransport else { return }
+        pdStatus = .selecting(target)
         usb.requestConfirmedPD(target)
+    }
+    func endPD() {
+        guard pdStatus.active, !endingPD, let usb = link as? PDTransport else { return }
+        endingPD = true
+        usb.endPD()
     }
     func confirmScan() {
         guard canScan else { error = "当前状态不允许检测。"; return }
         markHazard()
         pending = true
-        manualMessage = nil
+        pdStatus = .idle
         link?.requestConfirmedScan()
     }
     var mayClear: Bool {
-        !scanning && (link == nil || (live?.volts ?? 10) < 0.5)
+        !scanning && !pdStatus.active && requested == nil && (link == nil || (live?.volts ?? 10) < 0.5)
     }
     func clearWarning() {
         guard mayClear else { return }
         warning = false
+        pdStatus = .idle
         defaults.set(false, forKey: "scanUnverified")
+        defaults.removeObject(forKey: "autoScanDeadline")
     }
 }

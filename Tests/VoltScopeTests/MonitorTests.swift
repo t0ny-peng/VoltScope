@@ -3,7 +3,12 @@ import XCTest
 @testable import MeterCore
 @testable import VoltScope
 
-private final class SimulatedMeter: MeterTransport {
+private final class SimulatedMeter: PDTransport {
+    var pdStarts = 0, pdEnds = 0
+    var selected: [FixedPD] = []
+    func connectPD() { pdStarts += 1 }
+    func requestConfirmedPD(_ target: FixedPD) { selected.append(target) }
+    func endPD() { pdEnds += 1; emit(.pdStatus(.ended("控制已停止"))) }
     let label = "Test"
     var supportsScan = true
     let sampleRates: [SampleRate] = [.s2, .s500]
@@ -461,5 +466,293 @@ extension MonitorTests {
                 }
             }
         }
+    }
+}
+
+extension MonitorTests {
+    func testPDConnectionSelectionAndExitAreSeparate() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        let m = s.monitor
+        m.page = .scan
+        for t in 100...103 { s.sample(Double(t),volts:0.002) }
+        try await waitFor { m.canConnectPD }
+        XCTAssertEqual(s.meter.pdStarts,0)
+        m.connectPD()
+        m.connectPD()
+        m.confirmScan()
+        m.confirmPD(.v9)
+        XCTAssertEqual(s.meter.pdStarts,1)
+        XCTAssertEqual(s.meter.scans,0)
+        XCTAssertTrue(s.meter.selected.isEmpty)
+        XCTAssertTrue(s.makeMonitor().warning)
+        s.time = 107
+        s.sample(107,volts:5.094)
+        s.meter.emit(.pdStatus(.ready([.v5,.v9],.v5)))
+        try await waitFor { m.canSelectPD(.v9) }
+        for size in [CGSize(width:1040,height:706), CGSize(width:1863,height:1208)] {
+            let renderer = ImageRenderer(content:Dashboard(m:m))
+            renderer.proposedSize = ProposedViewSize(size)
+            var actual = CGSize.zero
+            renderer.render { measured, _ in actual = measured }
+            XCTAssertEqual(actual.width, size.width, accuracy:0.01)
+            XCTAssertEqual(actual.height, size.height, accuracy:0.01)
+        }
+        m.confirmPD(.v15)
+        XCTAssertTrue(s.meter.selected.isEmpty)
+        m.confirmPD(.v9)
+        m.confirmPD(.v9)
+        XCTAssertEqual(s.meter.selected,[.v9])
+        m.endPD()
+        m.endPD()
+        try await waitFor { !m.pdStatus.active }
+        XCTAssertEqual(s.meter.pdEnds,1)
+        XCTAssertTrue(m.warning)
+        XCTAssertFalse(m.mayClear)
+        XCTAssertFalse(m.canSelectPD(.v9))
+        s.meter.emit(.pdStatus(.ready([.v5,.v9],.v9)))
+        s.sample(108,volts:9)
+        try await waitFor { m.live?.time == 108 }
+        XCTAssertFalse(m.pdStatus.active)
+    }
+
+    func testPDDisconnectAndSafetyLock() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        s.meter.supportsScan = false
+        m.connectPD()
+        XCTAssertEqual(s.meter.pdStarts,0)
+        s.meter.supportsScan = true
+        m.connectPD()
+        s.meter.disconnect()
+        try await waitFor { m.link == nil }
+        XCTAssertFalse(m.pdStatus.active)
+        XCTAssertTrue(m.warning)
+        XCTAssertTrue(s.makeMonitor().warning)
+        XCTAssertFalse(m.canConnectPD)
+    }
+}
+
+extension MonitorTests {
+    func testStableManualPDAllowsRateAndCSVButDoesNotClearWarning() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        m.connectPD()
+        XCTAssertFalse(m.scanning)
+        XCTAssertFalse(m.rateEnabled)
+        XCTAssertFalse(m.canArm)
+        XCTAssertEqual(m.cooldown,0)
+        s.meter.emit(.pdStatus(.stabilizing([.v5,.v9],.v5)))
+        try await waitFor { m.pdStatus == .stabilizing([.v5,.v9],.v5) }
+        m.changeRate(.s500)
+        m.beginRecording()
+        XCTAssertTrue(s.meter.rates.isEmpty)
+        XCTAssertNil(m.journal)
+        s.meter.emit(.pdStatus(.ready([.v5,.v9],.v5)))
+        try await waitFor { m.rateEnabled }
+        XCTAssertTrue(m.warning)
+        XCTAssertTrue(m.canArm)
+        XCTAssertFalse(m.mayClear)
+        XCTAssertFalse(m.canScan)
+        XCTAssertFalse(m.canReadOffline)
+        m.confirmPD(.v9)
+        XCTAssertFalse(m.rateEnabled)
+        XCTAssertEqual(m.cooldown,0)
+        s.time = 107
+        s.sample(107,volts:9)
+        s.meter.emit(.pdStatus(.ready([.v5,.v9],.v9)))
+        try await waitFor { m.canArm }
+        m.beginRecording()
+        XCTAssertNotNil(m.journal)
+        XCTAssertFalse(m.rateEnabled)
+        XCTAssertFalse(m.canSelectPD(.v5))
+        m.endRecording()
+        XCTAssertEqual(m.recordings.count,1)
+        m.changeRate(.s500)
+        XCTAssertEqual(s.meter.rates,[.s500])
+        XCTAssertFalse(m.canSelectPD(.v5))
+        s.meter.emit(.pdStatus(.stabilizing([.v5,.v9],.v9)))
+        s.meter.emit(.rate(.s500))
+        s.time = 108
+        s.sample(108,volts:9)
+        try await waitFor { m.rate == .s500 && m.live != nil }
+        XCTAssertFalse(m.rateEnabled)
+        XCTAssertFalse(m.canArm)
+        XCTAssertFalse(m.canSelectPD(.v5))
+        s.time = 111
+        s.sample(111,volts:9)
+        s.meter.emit(.pdStatus(.ready([.v5,.v9],.v9)))
+        try await waitFor { m.canSelectPD(.v5) }
+        XCTAssertEqual(s.meter.selected,[.v9])
+        XCTAssertEqual(s.meter.pdStarts,1)
+        XCTAssertTrue(m.rateEnabled)
+        XCTAssertTrue(m.canArm)
+        XCTAssertEqual(m.cooldown,0)
+        m.endPD()
+        try await waitFor { !m.pdStatus.active }
+        XCTAssertTrue(m.rateEnabled)
+        XCTAssertTrue(m.warning)
+        XCTAssertFalse(m.mayClear)
+        s.time = 112
+        s.sample(112,volts:0)
+        try await waitFor { m.mayClear }
+        XCTAssertTrue(m.warning)
+        m.clearWarning()
+        XCTAssertFalse(m.warning)
+    }
+
+    func testAutomaticScanStillLocksSamplingAndRecordingAcrossRestart() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        m.confirmScan()
+        XCTAssertFalse(m.rateEnabled)
+        XCTAssertFalse(m.canArm)
+        s.meter.emit(.scanSent)
+        try await waitFor { !m.pending }
+        XCTAssertEqual(m.cooldown,120)
+        XCTAssertGreaterThan(s.makeMonitor().cooldown,0)
+        s.time = 112
+        s.meter.emit(.result(1,true,"PD"))
+        s.sample(112)
+        try await waitFor { m.live?.time == 112 }
+        XCTAssertEqual(m.cooldown,120)
+        XCTAssertTrue(m.rateDisabledReason?.contains("120") == true)
+        m.changeRate(.s500)
+        m.beginRecording()
+        XCTAssertTrue(s.meter.rates.isEmpty)
+        XCTAssertNil(m.journal)
+        s.time = 232
+        s.sample(232)
+        try await waitFor { m.live?.time == 232 }
+        XCTAssertTrue(m.warning)
+        XCTAssertTrue(m.rateEnabled)
+        XCTAssertTrue(m.canArm)
+        XCTAssertFalse(m.canScan)
+        XCTAssertFalse(m.mayClear)
+    }
+
+    func testPersistedWarningAloneDoesNotLockSamplingOrRecording() async throws {
+        let s = Session()
+        defer { s.finish() }
+        s.defaults.set(true,forKey:"scanUnverified")
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        XCTAssertTrue(m.warning)
+        XCTAssertNil(m.rateDisabledReason)
+        XCTAssertTrue(m.canArm)
+        XCTAssertFalse(m.canConnectPD)
+        m.configure(RecordingRules(),arm:true)
+        XCTAssertFalse(m.rateEnabled)
+        XCTAssertNotNil(m.rateDisabledReason)
+        m.disarm()
+        m.changeRate(.s500)
+        XCTAssertEqual(s.meter.rates,[.s500])
+        XCTAssertTrue(m.warning)
+    }
+}
+
+extension MonitorTests {
+    func testWaveformResetKeepsIntegrationAndLiveReadings() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        let m = s.monitor
+        for t in 100...103 { s.sample(Double(t), amps:1) }
+        try await waitFor { m.samples.count == 4 }
+        let hz = m.frequency
+        m.resetMeasurements(.waveform)
+        XCTAssertTrue(m.waveformSamples.isEmpty)
+        XCTAssertEqual(m.live?.time,103)
+        XCTAssertEqual(m.frequency,hz)
+        XCTAssertEqual(m.elapsed,3)
+        XCTAssertEqual(m.charge,3/3.6,accuracy:1e-9)
+        XCTAssertEqual(m.energy,15/3600,accuracy:1e-9)
+        s.sample(104,amps:1)
+        try await waitFor { m.live?.time == 104 }
+        XCTAssertEqual(m.waveformSamples.map(\.time),[104])
+        XCTAssertEqual(m.charge,4/3.6,accuracy:1e-9)
+        XCTAssertEqual(m.energy,20/3600,accuracy:1e-9)
+        for t in 105...166 { s.sample(Double(t),amps:1) }
+        try await waitFor { m.live?.time == 166 }
+        XCTAssertEqual(m.waveformSamples.first?.time,106)
+        XCTAssertEqual(m.waveformSamples.last?.time,166)
+        m.resetMeasurements(.waveform)
+        s.meter.emit(.rate(.s500))
+        s.sample(167)
+        try await waitFor { m.live?.time == 167 }
+        XCTAssertEqual(m.waveformSamples.map(\.time),[167])
+    }
+
+    func testTotalsResetKeepsTraceAndSkipsPreResetInterval() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        let m = s.monitor
+        s.sample(102,amps:2)
+        s.sample(103,amps:2)
+        try await waitFor { m.samples.count == 2 }
+        let revision = m.waveformRevision
+        m.resetMeasurements(.totals)
+        XCTAssertEqual(m.energy,0)
+        XCTAssertEqual(m.charge,0)
+        XCTAssertEqual(m.elapsed,1)
+        XCTAssertEqual(m.waveformRevision,revision)
+        XCTAssertEqual(m.waveformSamples.map(\.time),[102,103])
+        s.sample(104,amps:-1)
+        s.sample(105,amps:-1)
+        try await waitFor { m.live?.time == 105 }
+        XCTAssertEqual(m.charge,-1/3.6,accuracy:1e-9)
+        XCTAssertEqual(m.energy,-5/3600,accuracy:1e-9)
+        XCTAssertEqual(m.elapsed,3)
+    }
+
+    func testResetAllPreservesCSVAndPDProtection() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        m.connectPD()
+        let state = PDStatus.ready([.v5,.v9],.v5)
+        s.meter.emit(.pdStatus(state))
+        try await waitFor { m.canArm }
+        m.beginRecording()
+        let file = try XCTUnwrap(m.journal?.url)
+        s.sample(104,amps:0.001)
+        try await waitFor { m.recorded == 2 }
+        XCTAssertGreaterThan(m.energy,0)
+        m.resetMeasurements(.all)
+        XCTAssertNil(m.started)
+        XCTAssertTrue(m.waveformSamples.isEmpty)
+        XCTAssertEqual(m.elapsed,0)
+        XCTAssertEqual(m.energy,0)
+        XCTAssertEqual(m.charge,0)
+        XCTAssertEqual(m.pdStatus,state)
+        XCTAssertTrue(m.warning)
+        XCTAssertTrue(s.makeMonitor().warning)
+        XCTAssertEqual(s.meter.opens,1)
+        XCTAssertEqual(s.meter.pdEnds,0)
+        XCTAssertTrue(s.meter.selected.isEmpty)
+        XCTAssertEqual(m.journal?.url,file)
+        s.sample(105,amps:0.002)
+        s.sample(106,amps:0.002)
+        try await waitFor { m.recorded == 4 }
+        XCTAssertEqual(m.started,105)
+        XCTAssertEqual(m.elapsed,1)
+        XCTAssertEqual(m.charge,0.002/3.6,accuracy:1e-9)
+        XCTAssertEqual(m.waveformSamples.map(\.time),[105,106])
+        m.endRecording()
+        XCTAssertEqual(try Series.read(file).points.map(\.x),[0,1,2,3])
     }
 }

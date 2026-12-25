@@ -50,7 +50,7 @@ public enum MeterEvent {
     case passive(String)
     case result(Int, Bool, String)
     case scanSent, scanDenied
-    case pdResponse(PDResponse), manualFeedback(String)
+    case pdResponse(PDResponse), pdStatus(PDStatus)
     case offline(OfflineResult)
     case capture(Bool, Int), packet(PDPacket)
     case closed(String)

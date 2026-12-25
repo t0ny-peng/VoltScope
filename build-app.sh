@@ -25,8 +25,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>VoltScope</string>
 <key>CFBundleExecutable</key><string>VoltScope</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>11</string>
-<key>CFBundleShortVersionString</key><string>1.10</string>
+<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>1.13</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>搜索并连接您的 C2 蓝牙测量仪，读取电压、电流和协议数据。</string>
 <key>NSHighResolutionCapable</key><true/>

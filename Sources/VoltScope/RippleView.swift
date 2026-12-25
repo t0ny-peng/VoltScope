@@ -1,9 +1,12 @@
 import SwiftUI
+import Combine
 import MeterCore
 import UniformTypeIdentifiers
 
 struct RippleView: View {
     @ObservedObject var m: Monitor
+    // Keep a single publisher while high-rate measurements invalidate body.
+    @State private var refreshTimer = Timer.publish(every:0.3,on:.main,in:.common).autoconnect()
     @State private var limit = 1024
     @State private var frozen: [Point]?
     @State private var fileName: String?
@@ -42,12 +45,17 @@ struct RippleView: View {
             Text("按末尾可用的整段样本计算，频谱采用 Hann 窗，按平均采样间隔估算。普通 USB 采样最高 1000 SPS，无法显示表内 2 MSa/s 专用纹波。采样抖动、混叠会影响结果。")
                 .foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
         }.padding(6).onAppear { update() }
-        .onReceive(Timer.publish(every:0.3,on:.main,in:.common).autoconnect()) { _ in
+        .onChange(of:m.waveformRevision) { _,_ in
+            guard fileName == nil else { return }
+            frozen = nil
+            update()
+        }
+        .onReceive(refreshTimer) { _ in
             if frozen == nil && !loading { update() }
         }
     }
     private var samples: [Point] {
-        m.live == nil ? [] : m.samples.suffix(8192).map { Point($0.time,$0.volts) }
+        m.live == nil ? [] : m.waveformSamples.suffix(8192).map { Point($0.time,$0.volts) }
     }
     private func update() {
         snapshot = Ripple(frozen ?? samples,limit:limit)

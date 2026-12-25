@@ -21,6 +21,7 @@ struct Scope: View {
     let traces: [Trace]
     let live: Bool
     @Binding var shown: Set<Channel>
+    var waveformRevision = 0
     @State private var frozen: [Trace]?
     @State private var viewport: Span?
     @State private var measurement: Span?
@@ -160,6 +161,7 @@ struct Scope: View {
             table
         }
         .onChange(of:shown) { _,_ in reset() }
+        .onChange(of:waveformRevision) { _,_ in reset(); editingWindow = false }
     }
 
     var tools: some View {

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import MeterCore
 
 extension Color {
@@ -92,6 +93,7 @@ struct Classic: ButtonStyle {
 struct Dashboard: View {
     @ObservedObject var m: Monitor
     @StateObject private var bluetooth = BluetoothList()
+    @State private var clockTimer = Timer.publish(every:0.5,on:.main,in:.common).autoconnect()
     @State private var showDevices = false
     @State private var showRules = false
     @State private var selecting = false
@@ -112,13 +114,26 @@ struct Dashboard: View {
             HStack(spacing: 6) {
                 Button { m.link == nil ? m.connect() : m.disconnect() } label: {
                     Label(m.link == nil ? "连接 USB" : "断开",systemImage:"cable.connector")
-                }.disabled(m.scanning || m.requested != nil)
+                }.disabled(m.scanning || m.pdStatus.active || m.requested != nil)
                 Text(m.link is BluetoothLink ? "蓝牙轮询" : "采样率")
                 Picker("采样率", selection: Binding<SampleRate?>(get:{ m.requested ?? m.rate },set:{ if let r = $0 { m.changeRate(r) } })) {
                     if m.rate == nil { Text(m.link is BluetoothLink ? "自动" : "—").tag(nil as SampleRate?) }
                     ForEach(m.link?.sampleRates ?? [],id:\.self) { r in Text("\(r.rawValue) SPS").tag(Optional(r)) }
                 }.labelsHidden().frame(width:105).disabled(!m.rateEnabled)
-                    .help("更改仪表采样率。切换时短暂停流并清空实时缓冲，记录或协议检测期间锁定。")
+                    .help(m.rateDisabledReason ?? "切换时会短暂停流并清空实时图。手动 PD 会重新核实电压，期间不能调压。")
+                Divider().frame(height:18)
+                Menu("清零") {
+                    Button("全部清零（波形、运行时间、mAh 和 Wh）") { m.resetMeasurements(.all) }
+                    Divider()
+                    Button("仅清空实时波形") { m.resetMeasurements(.waveform) }
+                    Button("仅清零 mAh 和 Wh") { m.resetMeasurements(.totals) }
+                }
+                .fixedSize().disabled(m.started == nil && m.charge == 0 && m.energy == 0)
+                .help("清零仅影响当前测量。仪表连接、PD 控制、正在写入的 CSV 和历史记录均保留。")
+                if let reason = m.rateDisabledReason {
+                    Text(reason).foregroundStyle(Color.muted).lineLimit(1)
+                        .truncationMode(.tail).help(reason)
+                }
                 Spacer()
                 if m.armed && m.journal == nil {
                     Button("取消自动等待") { m.disarm() }
@@ -130,7 +145,8 @@ struct Dashboard: View {
                     }.popover(isPresented:$selecting) { channelPicker }
                     Button { m.beginRecording() } label: {
                         HStack(spacing:5) { Circle().fill(Color.signal).frame(width:10,height:10); Text("开始记录") }
-                    }.disabled(!m.canArm || m.page != .live)
+                    }.disabled(!m.canArm || (m.page != .live && m.page != .scan))
+                    .help(m.recordingDisabledReason ?? "可在实时监测或协议检测页开始记录。记录期间不能更改采样率或电压档位。")
                 } else {
                     Text("\(duration(m.recordingTime))  \(m.recorded) 点").foregroundStyle(Color.signal).monospacedDigit()
                     Button { m.endRecording() } label: { Label("停止记录",systemImage:"stop.fill") }
@@ -173,7 +189,7 @@ struct Dashboard: View {
         }
         .font(.system(size:12)).foregroundStyle(Color.ink).background(Color.chrome)
         .buttonStyle(Classic()).controlSize(.small)
-        .onReceive(Timer.publish(every:0.5,on:.main,in:.common).autoconnect()) { _ in m.clock = ProcessInfo.processInfo.systemUptime }
+        .onReceive(clockTimer) { _ in m.clock = ProcessInfo.processInfo.systemUptime }
         .alert("VoltScope",isPresented:Binding(get:{ m.error != nil },set:{ if !$0 { m.error = nil } })) {
             Button("确定") { m.error = nil }
         } message: { Text(m.error ?? "") }
@@ -223,12 +239,12 @@ struct LiveView: View {
                     HStack { Text("协议").bold(); Spacer(); Text(m.passive).lineLimit(1).help(m.passive) }
                 }.frame(width:274).padding(.horizontal,12)
             }.frame(height:75).insetBox()
-            if let start = m.started, !m.samples.isEmpty {
-                let samples = m.samples
+            if let start = m.started, !m.waveformSamples.isEmpty {
+                let samples = m.waveformSamples
                 let traces = Channel.allCases.filter(shown.contains).map { c in
                     Trace(channel:c,points:samples.map { Point($0.time-start,$0[c]) })
                 }
-                Scope(traces:traces,live:true,shown:$shown)
+                Scope(traces:traces,live:true,shown:$shown,waveformRevision:m.waveformRevision)
                     .id(m.rate?.rawValue ?? 0)
             } else {
                 VStack(spacing:8) {

@@ -1,7 +1,7 @@
 import Foundation
 import CUSB
 
-public final class C2USB: MeterTransport {
+public final class C2USB: PDTransport {
     public let label = "USB"
     public let supportsScan = true
     private let lock = NSLock()
@@ -18,9 +18,15 @@ public final class C2USB: MeterTransport {
     public func readOffline(_ slot: OfflineSlot?) {
         lock.withLock { archiveRequest = slot.map(ArchiveRequest.load) ?? .list }
     }
-    private var pending: (time: Double, target: FixedPD?)?
-    public func requestConfirmedPD(_ target: FixedPD) {
-        lock.withLock { if !stopped && pending == nil { pending = (now,target) } }
+    private enum Request { case scan, connect, select(FixedPD), end }
+    private var pending: (time: Double, action: Request)?
+    private func enqueue(_ action: Request) {
+        lock.withLock { if !stopped && pending == nil { pending = (now,action) } }
+    }
+    public func connectPD() { enqueue(.connect) }
+    public func requestConfirmedPD(_ target: FixedPD) { enqueue(.select(target)) }
+    public func endPD() {
+        lock.withLock { if !stopped { pending = (now,.end) } }
     }
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
@@ -40,7 +46,7 @@ public final class C2USB: MeterTransport {
         }
     }
     public func disconnect() { lock.withLock { stopped = true; pending = nil } }
-    public func requestConfirmedScan() { lock.withLock { if !stopped && pending == nil { pending = (now,nil) } } }
+    public func requestConfirmedScan() { enqueue(.scan) }
 
     private struct Failure: LocalizedError {
         let errorDescription: String?
@@ -86,6 +92,9 @@ public final class C2USB: MeterTransport {
         }
 
         var decoder = Decoder()
+        var manual: ManualPD?
+        var lastAutoScan: Double?
+        var changingRate = false
         func receive(_ timeout: UInt32) throws -> [MeterEvent] {
             var buffer = [UInt8](repeating: 0, count: 64)
             var n: Int32 = 0
@@ -93,7 +102,20 @@ public final class C2USB: MeterTransport {
             guard rc == 0 || rc == LIBUSB_ERROR_TIMEOUT.rawValue else {
                 throw Failure("USB 读取中断（\(rc)），请检查连接。")
             }
-            return decoder.receive(Array(buffer.prefix(Int(n))), at: now)
+            let events = decoder.receive(Array(buffer.prefix(Int(n))), at: now)
+            // While draining the old stream and reading back the rate, don't
+            // silently discard a load, a voltage change or a protocol result.
+            if changingRate {
+                for event in events {
+                    if case .rate = event { continue }
+                    if case .result = event {
+                        lastAutoScan = now
+                        sink.yield(event)
+                    }
+                    manual?.process([event], now: now)
+                }
+            }
+            return events
         }
 
         Thread.sleep(forTimeInterval: 0.2)
@@ -143,34 +165,17 @@ public final class C2USB: MeterTransport {
         }
         var lastReading = now
         var scanLock = ScanGuard()
-        var scanTime: Double?
-        var manual: ManualPD?
         var latestVolts = 0.0
-        func processManual(_ events: [MeterEvent]) throws {
-            guard let action = manual?.process(events,now:now) else { return }
-            switch action {
-            case .select(let target):
-                try lock.withLock {
-                    guard !stopped, !capturing, captureDeadline == nil, pending == nil,
-                          captureRequest == nil, archiveRequest == nil, requestedRate == nil else {
-                        manual = nil
-                        sink.yield(.manualFeedback("设备状态变化，已取消。"))
-                        return
-                    }
-                    scanTime = now
-                    try send(.selectPD(target))
-                }
-            case .finish(let message):
-                manual = nil
-                sink.yield(.manualFeedback(message))
-            }
+        func publishPD(_ status: PDStatus) {
+            if !status.active { manual = nil }
+            sink.yield(.pdStatus(status))
         }
         while !lock.withLock({ stopped }) {
             if let enabled = lock.withLock({ () -> Bool? in
                 defer { captureRequest = nil }
                 return captureRequest
             }) {
-                guard !enabled || (now - (scanTime ?? -.infinity) >= 120 && lock.withLock({ pending == nil })) else {
+                guard manual == nil, !enabled || (now - (lastAutoScan ?? -.infinity) >= 120 && lock.withLock({ pending == nil })) else {
                     sink.yield(.capture(false,0))
                     continue
                 }
@@ -184,7 +189,7 @@ public final class C2USB: MeterTransport {
                 return archiveRequest
             }
             if let archive {
-                guard now - (scanTime ?? -.infinity) >= 120, lock.withLock({ pending == nil }) else {
+                guard manual == nil, now - (lastAutoScan ?? -.infinity) >= 120, lock.withLock({ pending == nil }) else {
                     sink.yield(.offline(.failed("检测期间不能读取离线数据。")))
                     continue
                 }
@@ -213,9 +218,12 @@ public final class C2USB: MeterTransport {
                 return requestedRate
             }
             if let change {
-                if now - (scanTime ?? -.infinity) < 120 || lock.withLock({ pending != nil }) {
-                    sink.yield(.rateFailed("协议检测期间不能切换采样率。"))
+                if capturing || captureDeadline != nil || now - (lastAutoScan ?? -.infinity) < 120
+                    || lock.withLock({ pending != nil }) || manual?.canPauseSampling(at: now) == false {
+                    sink.yield(.rateFailed("当前操作尚未完成或 PD 读数不稳定，未切换采样率。"))
                 } else {
+                    changingRate = true
+                    defer { changingRate = false }
                     let old = decoder.rate
                     scanLock = ScanGuard()
                     try send(.stop)
@@ -233,23 +241,28 @@ public final class C2USB: MeterTransport {
                         settle()
                         confirmed = try queryRate()
                     }
-                    if confirmed != change {
+                    let failed = confirmed != change
+                    if failed {
                         try send(.setRate(old))
                         settle()
                         confirmed = try queryRate()
-                        sink.yield(.rateFailed("设备未确认所选采样率，已尝试恢复原档位。"))
                     }
                     guard let actual = confirmed else { throw Failure("采样率回读失败，请重新连接确认。") }
                     decoder.rate = actual
-                    sink.yield(.rate(actual))
                     settle()
+                    manual?.resumeSampling(at: now)
+                    if let status = manual?.status { publishPD(status) }
                     try send(.start)
                     lastReading = now
+                    sink.yield(.rate(actual))
+                    if failed { sink.yield(.rateFailed("设备未确认所选采样率，已尝试恢复原档位。")) }
                 }
             }
             var fresh = false
-            let events = try receive(1100)
-            try processManual(events)
+            let events = try receive(manual == nil ? 1100 : 150)
+            let priorStatus = manual?.status
+            manual?.process(events, now: now)
+            if let status = manual?.status, status != priorStatus { publishPD(status) }
             for event in events {
                 switch event {
                 case let .sample(s):
@@ -262,7 +275,7 @@ public final class C2USB: MeterTransport {
                     captureDeadline = nil
                     lastReading = now
                     scanLock = ScanGuard()
-                case .result: scanTime = now
+                case .result: lastAutoScan = now
                 case .rate: continue
                 default: break
                 }
@@ -270,27 +283,47 @@ public final class C2USB: MeterTransport {
             }
             // Never enqueue a scan across a reconnect, retry a write, or send
             // from a timer. Require a new unloaded sample AFTER confirmation.
-            if let request = lock.withLock({ pending }), fresh || now-request.time > 2 {
-                try lock.withLock {
+            try lock.withLock {
+                guard let request = pending else { return }
+                if case .end = request.action {
                     pending = nil
-                    guard !stopped, !capturing, captureDeadline == nil, fresh, lastReading >= request.time, now-request.time <= 2,
-                          request.target == nil || (isPro && (4...5.5).contains(latestVolts)),
-                          scanLock.ready(at: now), now - (scanTime ?? -.infinity) > 120 else {
-                        sink.yield(.scanDenied)
+                    publishPD(.ended("已退出 App 端控制。请在仪表上按返回键，断开充电器并核实无电压。"))
+                    return
+                }
+                guard fresh || now - request.time > 2 else { return }
+                pending = nil
+                let valid = !stopped && !capturing && captureDeadline == nil && fresh
+                    && captureRequest == nil && archiveRequest == nil && requestedRate == nil
+                    && lastReading >= request.time && (0...2).contains(now - request.time)
+                if case .select(let target) = request.action {
+                    guard valid, isPro, manual?.select(target, confirmedAt: request.time, now: now) == true else {
+                        publishPD(.ended("发送前检查未通过，未发送调压命令。"))
                         return
                     }
-                    scanTime = now
+                    try send(.selectPD(target))
+                    return
+                }
+                let ready = valid && manual == nil && scanLock.ready(at: now)
+                    && now - (lastAutoScan ?? -.infinity) > 120
+                switch request.action {
+                case .connect:
+                    guard ready, isPro, latestVolts < 0.5 || FixedPD.v5.matches(latestVolts) else {
+                        publishPD(.ended("未通过空载检查，未发送 PD 连接命令。"))
+                        return
+                    }
+                    manual = ManualPD(at: now)
+                    scanLock = ScanGuard()
+                    try send(.pdQuery)
+                case .scan:
+                    guard ready else { sink.yield(.scanDenied); return }
+                    lastAutoScan = now
                     scanLock = ScanGuard()
                     sink.yield(.scanSent)
-                    if let target = request.target {
-                        manual = ManualPD(target, at:now)
-                        try send(.pdQuery)
-                    } else {
-                        try send(.scan)
-                    }
+                    try send(.scan)
+                default: break
                 }
             }
-            if !capturing && captureDeadline == nil && now-lastReading > 5 && now-(scanTime ?? -.infinity) > 120 {
+            if !capturing && captureDeadline == nil && now-lastReading > 5 && now-(lastAutoScan ?? -.infinity) > 120 {
                 throw Failure("未收到有效测量帧，请检查测试仪后重新连接。")
             }
         }
