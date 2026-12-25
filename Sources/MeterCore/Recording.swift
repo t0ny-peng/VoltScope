@@ -58,14 +58,18 @@ public struct Series: Sendable {
     public var duration: Double { points.last?.x ?? 0 }
     public var channels: [Channel] = []
     public private(set) var channel: Channel?
+    public private(set) var milliampHours: Double?
+    public private(set) var wattHours: Double?
 
     // Stream only the selected column. Bound graph memory while retaining
     // excursions; statistics always include every complete row.
-    public static func read(_ url: URL, channel: Channel? = nil, fallbackToFirstChannel: Bool = false) throws -> Series {
+    public static func read(_ url: URL, channel: Channel? = nil, fallbackToFirstChannel: Bool = false, includeTotals: Bool = false) throws -> Series {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var series = Series()
         var column = 0
+        var vIndex: Int?, aIndex: Int?, wIndex: Int?
+        var prior: (time: Double, amps: Double?, watts: Double?)?
         var carry = Data()
         while let block = try handle.read(upToCount: 65536), !block.isEmpty {
             try Task.checkCancellation()
@@ -83,11 +87,34 @@ public struct Series: Sendable {
                     let i = index ?? 0
                     series.channel = series.channels[i]
                     column = i+1
+                    if includeTotals {
+                        vIndex = parts.firstIndex(of: "VBUS_V")
+                        aIndex = parts.firstIndex(of: "IBUS_A")
+                        wIndex = parts.firstIndex(of: "Power_W")
+                        if aIndex != nil { series.milliampHours = 0 }
+                        if wIndex != nil || (vIndex != nil && aIndex != nil) { series.wattHours = 0 }
+                    }
                     continue
                 }
                 guard parts.count == series.channels.count+1, let x = Double(parts[0]), x.isFinite,
                       x >= series.duration, let y = Double(parts[column]), y.isFinite else {
                     throw JournalError.invalid
+                }
+                if includeTotals {
+                    func field(_ index: Int?) throws -> Double? {
+                        guard let index else { return nil }
+                        guard let value = Double(parts[index]), value.isFinite else { throw JournalError.invalid }
+                        return value
+                    }
+                    let amps = try field(aIndex)
+                    var watts = try field(wIndex)
+                    if watts == nil, let amps, let volts = try field(vIndex) { watts = amps * volts }
+                    if let prior {
+                        let dt = x - prior.time
+                        if let amps, let a = prior.amps { series.milliampHours? += (amps + a) * dt / 7.2 }
+                        if let watts, let w = prior.watts { series.wattHours? += (watts + w) * dt / 7200 }
+                    }
+                    prior = (x, amps, watts)
                 }
                 series.count += 1
                 series.mean += (y-series.mean) / Double(series.count)

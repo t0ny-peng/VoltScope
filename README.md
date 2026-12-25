@@ -1,4 +1,4 @@
-# VoltScope 1.7
+# VoltScope 1.8
 
 [![CI](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml)
 [下载最新版本](https://github.com/t0ny-peng/VoltScope/releases/latest)
@@ -70,12 +70,12 @@ swift test -c release --parallel --num-workers 2
 
 ## 自动构建与发布
 
-GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.7` 或 `v1.7.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
+GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.8` 或 `v1.8.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
 
-将两个文件下载到同一目录后，可按以下方式校验 v1.7。
+将两个文件下载到同一目录后，可按以下方式校验 v1.8。
 
 ```sh
-shasum -a 256 -c VoltScope-v1.7-macOS-arm64.zip.sha256
+shasum -a 256 -c VoltScope-v1.8-macOS-arm64.zip.sha256
 ```
 
 ## 资料
@@ -94,3 +94,7 @@ shasum -a 256 -c VoltScope-v1.7-macOS-arm64.zip.sha256
 ## v1.7 · PD 分析
 
 连接 USB 后点击「PD 分析 → 开始监听」。只监听当前 CC 通信，不会自动触发协商。若接入前已经协商完毕，无法追溯此前报文。解析 BMC、4b5b、SOP、报文头及 CRC，显示最近 5000 条报文和最近收到的供电档位，点击查看原始字。抓包时间按表端报告的采样率和接收样本数估算，丢帧会导致误差。参考 [c-power 协议资料](https://github.com/bruno-ntmr/c-power/tree/main/c-power-cli/src/protocols)。
+
+## v1.8 · 对比报告
+
+选择 1 至 4 条记录及共同的测量通道，按相对起点叠加显示。可导出含图表与全程统计的单页 PDF。电量和能量为有符号梯形积分，覆盖文件中所有相邻点，包括间断，长时间缺测会影响估算。缺少功率列时可由电压和电流计算能量。
