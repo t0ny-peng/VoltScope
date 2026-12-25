@@ -87,6 +87,7 @@ struct Classic: ButtonStyle {
 
 struct Dashboard: View {
     @ObservedObject var m: Monitor
+    @State private var showRules = false
     @State private var selecting = false
     var body: some View {
         VStack(spacing:0) {
@@ -107,13 +108,17 @@ struct Dashboard: View {
                 }.labelsHidden().frame(width:105).disabled(!m.rateEnabled)
                     .help("更改仪表采样率。切换时短暂停流并清空实时缓冲，记录或协议检测期间锁定。")
                 Spacer()
-                if m.journal == nil {
+                if m.armed && m.journal == nil {
+                    Button("取消自动等待") { m.disarm() }
+                } else if m.journal == nil {
+                    Button("记录规则…") { showRules = true }
+                        .sheet(isPresented: $showRules) { RulesPanel(m: m) }
                     Button { selecting = true } label: {
                         Label("记录通道 (\(m.channels.count))",systemImage:"checklist")
                     }.popover(isPresented:$selecting) { channelPicker }
                     Button { m.beginRecording() } label: {
                         HStack(spacing:5) { Circle().fill(Color.signal).frame(width:10,height:10); Text("开始记录") }
-                    }.disabled(m.live == nil || m.channels.isEmpty || m.scanning || m.requested != nil || m.page != .live)
+                    }.disabled(!m.canArm || m.page != .live)
                 } else {
                     Text("\(duration(m.recordingTime))  \(m.recorded) 点").foregroundStyle(Color.signal).monospacedDigit()
                     Button { m.endRecording() } label: { Label("停止记录",systemImage:"stop.fill") }
@@ -124,6 +129,10 @@ struct Dashboard: View {
                     Label("可能仍有高压，严禁接入负载。请前往协议检测页检查。",systemImage:"exclamationmark.triangle.fill")
                         .foregroundStyle(Color.signal).bold().frame(maxWidth:.infinity).padding(5)
                 }.buttonStyle(.plain).background(.yellow.opacity(0.3))
+            }
+            if let message = m.alarmText {
+                Label(message, systemImage: "bell.fill").foregroundStyle(Color.signal).bold()
+                    .frame(maxWidth: .infinity).padding(4).background(Color.orange.opacity(0.2))
             }
             switch m.page {
             case .live: LiveView(m:m)

@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 struct Archive: View {
     @ObservedObject var m: Monitor
+    @State private var offline = false
     @State private var deletionTarget: RecordingFile?
 
     var body: some View {
@@ -18,6 +19,8 @@ struct Archive: View {
                 Button { m.refresh() } label: { Label("刷新", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r")
                     .help("重新扫描记录目录及其子文件夹，重新读取当前 CSV（⌘R）")
+                Button("导入表内记录…") { offline = true }
+                    .sheet(isPresented: $offline) { OfflinePanel(m: m) }
                 Text("\(m.recordings.count) 条记录").foregroundStyle(Color.muted)
                 Spacer()
                 Group {

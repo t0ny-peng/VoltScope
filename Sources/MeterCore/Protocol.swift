@@ -50,6 +50,7 @@ public enum MeterEvent {
     case passive(String)
     case result(Int, Bool, String)
     case scanSent, scanDenied
+    case offline(OfflineResult)
     case closed(String)
 }
 
@@ -90,10 +91,13 @@ public struct ScanGuard {
 }
 
 enum Command {
+    case directory, download(OfflineSlot)
     case identity, start, stop, scan, queryRate, setRate(SampleRate)
     var bytes: [UInt8] {
         let body: [UInt8]
         switch self {
+        case .directory: body = [8,2,0,5]
+        case .download(let slot): body = [9,4,0,UInt8(slot.id),UInt8(truncatingIfNeeded: slot.count),UInt8(slot.count >> 8)]
         case .queryRate: body = [3,4,0,0,0,0]
         case .setRate(let value): body = [3,4,1,value.index,0,0]
         case .identity: body = [1,2,0,0]

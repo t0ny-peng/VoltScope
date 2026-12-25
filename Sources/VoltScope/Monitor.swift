@@ -39,13 +39,86 @@ struct RecordingFile: Hashable {
     @Published var rate: SampleRate?
     @Published var requested: SampleRate?
     var rateEnabled: Bool {
-        live != nil && !scanning && !warning && requested == nil && journal == nil && rate != nil
+        live != nil && idle && !warning && rate != nil
     }
     func changeRate(_ choice: SampleRate) {
         guard rateEnabled, choice != rate, let link, link.sampleRates.contains(choice) else { return }
         requested = choice
         link.setRate(choice)
     }
+    @Published private(set) var rules = RecordingRules()
+    @Published private(set) var armed = false
+    @Published private(set) var alarmText: String?
+    @Published private(set) var events = [String]()
+    @Published private(set) var slots = [OfflineSlot]()
+    @Published private(set) var readingOffline = false
+    @Published private(set) var offlineMessage = "点击「读取槽位」查看仪表内的记录。"
+    private var startTimer = RuleTimer(), stopTimer = RuleTimer(), alarmTimer = RuleTimer()
+    var idle: Bool { !readingOffline && !armed && !scanning && requested == nil && journal == nil }
+    var canArm: Bool { idle && live != nil && !channels.isEmpty }
+    var canReadOffline: Bool { idle && !warning && link is C2USB && live != nil }
+
+    func configure(_ settings: RecordingRules, arm: Bool) {
+        guard !armed, !arm || canArm else { return }
+        rules = settings
+        defaults.set(try? JSONEncoder().encode(settings), forKey: "recordingRules")
+        alarmTimer = RuleTimer()
+        alarmText = nil
+        startTimer = RuleTimer()
+        stopTimer = RuleTimer()
+        armed = arm
+    }
+    func disarm() { armed = false }
+    private func log(_ text: String) {
+        events.insert(Date.now.formatted(date: .omitted, time: .standard) + "  " + text, at: 0)
+        if events.count > 100 { events.removeLast() }
+    }
+    private func evaluate(_ s: Reading) {
+        if rules.alertEnabled {
+            if alarmTimer.matches(rules.alarm, s) {
+                if alarmText == nil {
+                    let c = rules.alarm.channel
+                    let text = "\(c.title)告警 · \(number(s[c])) \(c.unit)"
+                    alarmText = text
+                    log(text)
+                }
+            } else if alarmText != nil { alarmText = nil; log("告警解除") }
+        }
+        guard armed else { return }
+        if journal == nil && startTimer.matches(rules.start,s) {
+            beginRecording()
+            if journal == nil { disarm() } else { log("自动开始记录") }
+        } else if journal != nil && stopTimer.matches(rules.stop,s) {
+            endRecording()
+            log("自动停止记录")
+        }
+    }
+    func readOffline(_ slot: OfflineSlot?) {
+        guard canReadOffline, let usb = link as? C2USB else { return }
+        readingOffline = true
+        offlineMessage = "正在读取，请勿拔线…"
+        scanGuard = ScanGuard()
+        usb.readOffline(slot)
+    }
+    func acceptOffline(_ result: OfflineResult) {
+        readingOffline = false
+        switch result {
+        case .list(let list):
+            slots = list
+            offlineMessage = list.isEmpty ? "没有离线记录。" : "请选择需要导入的记录。"
+        case let .imported(slot, data):
+            do {
+                try FileManager.default.createDirectory(at: recordingFolder, withIntermediateDirectories: true)
+                let file = recordingFolder.appendingPathComponent("C2 槽位\(slot.id+1) \(UUID().uuidString.prefix(8)).csv")
+                try data.write(to: file, options: .withoutOverwriting)
+                refresh()
+                selectedRecording = recordings.first { $0.url == file.resolvingSymlinksInPath() }
+                offlineMessage = "已导入 \(slot.count) 点 · \(file.lastPathComponent)"
+            } catch { offlineMessage = error.localizedDescription }
+        case .failed(let reason): slots = []; offlineMessage = reason
+        }
+    }
+
     @Published var status = "尚未连接"
     @Published var name = "ATK C2"
     @Published var firmware = ""
@@ -89,7 +162,7 @@ struct RecordingFile: Hashable {
     }
     var scanning: Bool { pending || clock-(lastScan ?? -.infinity) < 120 }
     var canScan: Bool {
-        link?.supportsScan == true && requested == nil && !scanning && !warning && journal == nil &&
+        link?.supportsScan == true && idle && !warning &&
         live != nil && scanGuard.ready(at: now())
     }
     var scanMessage: String {
@@ -114,6 +187,7 @@ struct RecordingFile: Hashable {
         self.now = now
         self.clock = now()
         self.makeLink = makeLink
+        if let data = defaults.data(forKey: "recordingRules"), let settings = try? JSONDecoder().decode(RecordingRules.self, from: data) { rules = settings }
         warning = defaults.bool(forKey: "scanUnverified")
         refresh()
     }
@@ -204,6 +278,7 @@ struct RecordingFile: Hashable {
                 case let .passive(text):
                     if text != passive { passive = text }
                 case let .sample(s): ingest(s)
+                case .offline(let result): acceptOffline(result)
                 case .scanSent:
                     pending = false
                     lastScan = now()
@@ -217,6 +292,11 @@ struct RecordingFile: Hashable {
                     results.append(Detection(index: n, supported: supported, text: text))
                 case let .closed(message):
                     endRecording()
+                    readingOffline = false
+                    slots = []
+                    offlineMessage = "请连接 USB 并重新读取。"
+                    alarmTimer = RuleTimer()
+                    alarmText = nil
                     link = nil
                     requested = nil
                     pending = false
@@ -246,6 +326,7 @@ struct RecordingFile: Hashable {
             do { try journal.append(s); recorded += 1 }
             catch { self.error = error.localizedDescription; endRecording() }
         }
+        evaluate(s)
         if s.time-lastDraw > 0.09 {
             lastDraw = s.time
             clock = s.time
@@ -253,7 +334,7 @@ struct RecordingFile: Hashable {
     }
 
     func beginRecording() {
-        guard let sample = live, journal == nil, !scanning, requested == nil else { return }
+        guard let sample = live, !readingOffline, journal == nil, !scanning, requested == nil else { return }
         do {
             let new = try Journal(directory: recordingFolder, channels: channels)
             try new.append(sample)
@@ -265,6 +346,7 @@ struct RecordingFile: Hashable {
         } catch { self.error = error.localizedDescription }
     }
     func endRecording() {
+        disarm()
         guard let journal else { return }
         do { try journal.finish() }
         catch { self.error = error.localizedDescription }

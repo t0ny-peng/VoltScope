@@ -398,3 +398,28 @@ extension MonitorTests {
         XCTAssertNil(m.selectedRecording)
     }
 }
+
+extension MonitorTests {
+    func testAutomaticRecordingAndAlarm() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        var rules = RecordingRules()
+        rules.alertEnabled = true
+        rules.alarm = Rule(delay: 0)
+        rules.start.delay = 1; rules.stop.delay = 1
+        m.configure(rules, arm: true)
+        XCTAssertFalse(m.canScan)
+        s.sample(104, amps: 1)
+        s.sample(105, amps: 1)
+        try await waitFor { m.journal != nil && m.alarmText != nil }
+        s.sample(106); s.sample(107)
+        try await waitFor { !m.armed && m.journal == nil }
+        XCTAssertNil(m.alarmText)
+        let file = try XCTUnwrap(m.selectedRecording)
+        XCTAssertEqual(try Series.read(file.url).count, 3)
+        XCTAssertEqual(m.events.count, 4)
+    }
+}

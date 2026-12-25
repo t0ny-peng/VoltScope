@@ -11,6 +11,11 @@ public final class C2USB: MeterTransport {
     public func setRate(_ rate: SampleRate) {
         lock.withLock { if !stopped { requestedRate = rate } }
     }
+    private enum ArchiveRequest { case list, load(OfflineSlot) }
+    private var archiveRequest: ArchiveRequest?
+    public func readOffline(_ slot: OfflineSlot?) {
+        lock.withLock { archiveRequest = slot.map(ArchiveRequest.load) ?? .list }
+    }
     private var pending: Double?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
@@ -55,6 +60,24 @@ public final class C2USB: MeterTransport {
             var size: Int32 = 0
             let rc = libusb_bulk_transfer(dev, 1, &bytes, 63, &size, 450)
             guard rc == 0, size == 63 else { throw Failure("USB 发送失败（\(rc)）") }
+        }
+
+        func transfer(_ slot: OfflineSlot?) throws -> OfflineTransfer {
+            var result = OfflineTransfer()
+            try send(slot.map(Command.download) ?? .directory)
+            let deadline = now + 90
+            var last = now
+            var bytes = [UInt8](repeating: 0, count: 16384)
+            while !lock.withLock({ stopped }), now < deadline, now-last < 6 {
+                var count: Int32 = 0
+                let rc = libusb_bulk_transfer(dev, 0x82, &bytes, 16384, &count, 250)
+                guard rc == 0 || rc == LIBUSB_ERROR_TIMEOUT.rawValue else { throw Failure("离线读取中断") }
+                if count > 0 {
+                    last = now
+                    if try result.accept(Array(bytes.prefix(Int(count))), slot: slot) { return result }
+                }
+            }
+            throw OfflineError.timeout
         }
 
         var decoder = Decoder()
@@ -110,6 +133,33 @@ public final class C2USB: MeterTransport {
         var scanLock = ScanGuard()
         var scanTime: Double?
         while !lock.withLock({ stopped }) {
+            let archive = lock.withLock { () -> ArchiveRequest? in
+                defer { archiveRequest = nil }
+                return archiveRequest
+            }
+            if let archive {
+                guard now - (scanTime ?? -.infinity) >= 120, lock.withLock({ pending == nil }) else {
+                    sink.yield(.offline(.failed("检测期间不能读取离线数据。")))
+                    continue
+                }
+                try send(.stop)
+                settle()
+                do {
+                    let entries = try transfer(nil).slots
+                    if case let .load(slot) = archive {
+                        guard entries.contains(slot) else { throw OfflineError.changed }
+                        let data = try transfer(slot).payload
+                        guard try transfer(nil).slots.contains(slot) else { throw OfflineError.changed }
+                        sink.yield(.offline(.imported(slot, try slot.csv(data))))
+                    } else { sink.yield(.offline(.list(entries))) }
+                } catch { sink.yield(.offline(.failed(error.localizedDescription))) }
+                if lock.withLock({ stopped }) { return }
+                decoder = Decoder()
+                decoder.rate = try queryRate() ?? initial
+                scanLock = ScanGuard()
+                try send(.start)
+                lastReading = now
+            }
             let change = lock.withLock {
                 defer { requestedRate = nil }
                 return requestedRate
