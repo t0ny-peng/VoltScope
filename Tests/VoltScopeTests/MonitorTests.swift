@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import MeterCore
 @testable import VoltScope
@@ -267,6 +268,24 @@ extension MonitorTests {
 }
 
 extension MonitorTests {
+    func testEmptyHistoryFillsWindow() async {
+        let s = Session()
+        defer { s.finish() }
+        let monitor = s.monitor
+        monitor.page = .history
+        XCTAssertTrue(monitor.recordings.isEmpty)
+        for warning in [false, true] {
+            monitor.warning = warning
+            let renderer = ImageRenderer(content: Dashboard(m: monitor))
+            for size in [CGSize(width: 1240, height: 820), CGSize(width: 1863, height: 1208)] {
+                renderer.proposedSize = ProposedViewSize(size)
+                var measured = CGSize.zero
+                renderer.render { renderedSize, _ in measured = renderedSize }
+                XCTAssertEqual(measured, size, "Empty history, warning visible: \(warning)")
+            }
+        }
+    }
+
     func testArchiveSkipsActiveRecordingMovedInFinder() async throws {
         let s = Session()
         defer { s.finish() }

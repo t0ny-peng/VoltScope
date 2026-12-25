@@ -48,6 +48,7 @@ struct Archive: View {
             } else {
                 ContentUnavailableView("还没有已完成的记录", systemImage: "chart.xyaxis.line",
                     description: Text("可在实时监测中开始记录，或将 CSV 放入记录目录后点「刷新」。"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }.padding(6)
         .onAppear { m.refresh() }
