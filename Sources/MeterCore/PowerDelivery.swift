@@ -29,14 +29,18 @@ public struct PDPacket: Sendable {
         return Int(word >> 28 & 15)
     }
     public static func profile(_ word: UInt32) -> String {
+        profile(word, localize: { $0 })
+    }
+
+    public static func profile(_ word: UInt32, localize: (String) -> String) -> String {
         func scaled(_ offset: Int, _ mask: UInt32, _ factor: Double) -> Double {
             Double((word >> offset) & mask) * factor
         }
         let current = scaled(0,1023,0.01)
         switch word >> 30 {
-        case 0: return String(format:"固定  %.2f V  %.2f A",scaled(10,1023,0.05),current)
-        case 1: return String(format:"电池  %.2f–%.2f V  %.2f W",scaled(10,1023,0.05),scaled(20,1023,0.05),scaled(0,1023,0.25))
-        case 2: return String(format:"可变  %.2f–%.2f V  %.2f A",scaled(10,1023,0.05),scaled(20,1023,0.05),current)
+        case 0: return localize("固定") + String(format:"  %.2f V  %.2f A",scaled(10,1023,0.05),current)
+        case 1: return localize("电池") + String(format:"  %.2f–%.2f V  %.2f W",scaled(10,1023,0.05),scaled(20,1023,0.05),scaled(0,1023,0.25))
+        case 2: return localize("可变") + String(format:"  %.2f–%.2f V  %.2f A",scaled(10,1023,0.05),scaled(20,1023,0.05),current)
         default:
             switch word >> 28 & 3 {
             case 0: return String(format:"PPS  %.1f–%.1f V  %.2f A",scaled(8,255,0.1),scaled(17,255,0.1),scaled(0,127,0.05))

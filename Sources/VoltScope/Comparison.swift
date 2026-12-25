@@ -9,7 +9,7 @@ struct Comparison: Sendable {
     }
     let channel: Channel
     var items = [Item]()
-    var failures = [String]()
+    var failures = [(file: String, reason: String)]()
     static func load(_ files: [RecordingFile], channel: Channel) throws -> Comparison {
         var result = Comparison(channel: channel)
         for file in files.prefix(4) {
@@ -20,12 +20,12 @@ struct Comparison: Sendable {
                 data.points = envelope(data.points, buckets: 1600).map { Point($0.x-origin,$0.y) }
                 result.items.append(Item(name:file.relativePath, data:data))
             } catch is CancellationError { throw CancellationError() }
-            catch { result.failures.append(file.relativePath + "  " + error.localizedDescription) }
+            catch { result.failures.append((file.relativePath, error.localizedDescription)) }
         }
         return result
     }
 
-    @MainActor func pdf() throws -> Data {
+    @MainActor func pdf(language: AppLanguage = .chinese) throws -> Data {
         guard !items.isEmpty else { throw JournalError.empty }
         let bytes = NSMutableData()
         var box = CGRect(x:0, y:0, width:920, height:640)
@@ -33,6 +33,7 @@ struct Comparison: Sendable {
               let ctx = CGContext(consumer:writer, mediaBox:&box, nil) else { throw CocoaError(.fileWriteUnknown) }
         let view = ReportView(report:self).font(.system(size:12)).padding(24)
             .frame(width:box.width,height:box.height).background(Color.white).environment(\.colorScheme,.light)
+            .environment(\.appLanguage,language)
         let renderer = ImageRenderer(content:view)
         ctx.beginPDFPage(nil)
         renderer.render { _, draw in draw(ctx) }
@@ -43,14 +44,15 @@ struct Comparison: Sendable {
 }
 
 struct ReportView: View {
+    @Environment(\.appLanguage) private var lang
     let report: Comparison
     private let colors = [Color.navy, .signal, .aqua, .purple]
     var body: some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
-                Text("VoltScope   /   \(report.channel.title)对比  (\(report.channel.unit))").font(.headline)
+                Text(lang.text("VoltScope   /   %@对比  (%@)", lang[report.channel.title], report.channel.unit)).font(.headline)
                 Spacer()
-                Text("按各自记录起点对齐 · 时间 / s").foregroundStyle(Color.muted)
+                Text(lang["按各自记录起点对齐 · 时间 / s"]).foregroundStyle(Color.muted)
             }
             Canvas { ctx, size in
                 let data = report.items.map(\.data)
@@ -86,8 +88,8 @@ struct ReportView: View {
             }.insetBox()
             Grid(alignment:.trailing,horizontalSpacing:10,verticalSpacing:7) {
                 GridRow {
-                    Text("记录").frame(maxWidth:.infinity,alignment:.leading)
-                    Text("时长 / s"); Text("最低"); Text("均值"); Text("最高"); Text("mAh"); Text("Wh")
+                    Text(lang["记录"]).frame(maxWidth:.infinity,alignment:.leading)
+                    Text(lang["时长 / s"]); Text(lang["最低"]); Text(lang["均值"]); Text(lang["最高"]); Text("mAh"); Text("Wh")
                 }.fontWeight(.semibold)
                 ForEach(report.items.indices,id:\.self) { i in
                     let item = report.items[i]
@@ -101,13 +103,14 @@ struct ReportView: View {
                     }.foregroundStyle(colors[i])
                 }
             }.monospacedDigit().lineLimit(1).truncationMode(.middle).panel(8)
-            Text("统计使用全部有效点。电量和能量按相邻样本线性估算，含采样间断。缺少所需列时显示 —。")
+            Text(lang["统计使用全部有效点。电量和能量按相邻样本线性估算，含采样间断。缺少所需列时显示 —。"])
                 .foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
         }.foregroundStyle(Color.ink)
     }
 }
 
 struct ComparisonPage: View {
+    @Environment(\.appLanguage) private var lang
     @ObservedObject var m: Monitor
     @State private var selection: Set<URL> = []
     @State private var field: Channel = .power
@@ -119,13 +122,13 @@ struct ComparisonPage: View {
         let key = Request(files:m.recordings.filter { selection.contains($0.url) }, field:field, revision:m.recordingRevision)
         VStack(spacing:6) {
             HStack {
-                Picker("通道",selection:$field) {
-                    ForEach(Channel.allCases) { Text($0.title).tag($0) }
+                Picker(lang["通道"],selection:$field) {
+                    ForEach(Channel.allCases) { Text(lang[$0.title]).tag($0) }
                 }.frame(width:160)
-                Button("刷新") { m.refresh(); selection.formIntersection(m.recordings.map(\.url)) }
-                Text("最多选择四份记录").foregroundStyle(Color.muted)
+                Button(lang["刷新"]) { m.refresh(); selection.formIntersection(m.recordings.map(\.url)) }
+                Text(lang["最多选择四份记录"]).foregroundStyle(Color.muted)
                 Spacer()
-                Button("导出 PDF…") { export() }.disabled(report?.items.isEmpty != false)
+                Button(lang["导出 PDF…"]) { export() }.disabled(report?.items.isEmpty != false)
             }.bar()
             HStack(spacing:8) {
                 ScrollView {
@@ -141,14 +144,14 @@ struct ComparisonPage: View {
                 }.frame(width:225).insetBox()
                 VStack {
                     if m.recordings.isEmpty {
-                        Text(m.archiveError ?? "暂无记录。在实时监测页录制，或前往历史记录页导入表内记录。")
+                        Text(m.archiveError?.render(lang) ?? lang["暂无记录。在实时监测页录制，或前往历史记录页导入表内记录。"])
                     } else if key.files.isEmpty {
-                        Text("从左侧选择 1 至 4 份记录。各条曲线将从零秒开始对齐。")
+                        Text(lang["从左侧选择 1 至 4 份记录。各条曲线将从零秒开始对齐。"])
                     } else if let report {
                         if report.items.isEmpty {
-                            Text("请选择包含「\(field.title)」的 CSV 记录。").frame(maxHeight:.infinity)
+                            Text(lang.text("请选择包含「%@」的 CSV 记录。", lang[field.title])).frame(maxHeight:.infinity)
                         } else { ReportView(report:report) }
-                        ForEach(report.failures,id:\.self) { Text($0).lineLimit(1).foregroundStyle(Color.signal) }
+                        ForEach(report.failures,id:\.file) { Text($0.file + "  " + lang[$0.reason]).lineLimit(1).foregroundStyle(Color.signal) }
                     } else { ProgressView() }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity).panel(10)
             }
@@ -168,9 +171,9 @@ struct ComparisonPage: View {
         guard let report else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "VoltScope-\(report.channel.title).pdf"
+        panel.nameFieldStringValue = "VoltScope-\(lang[report.channel.title]).pdf"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try report.pdf().write(to:url,options:.atomic) }
+        do { try report.pdf(language:lang).write(to:url,options:.atomic) }
         catch { m.error = error.localizedDescription }
     }
 }

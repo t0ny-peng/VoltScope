@@ -18,6 +18,7 @@ enum PlotTool: String,CaseIterable {
 }
 
 struct Scope: View {
+    @Environment(\.appLanguage) private var lang
     let traces: [Trace]
     let live: Bool
     @Binding var shown: Set<Channel>
@@ -90,17 +91,17 @@ struct Scope: View {
                             if !active && shown.count > 1 { shown.remove(c) }
                         })).toggleStyle(.checkbox).foregroundStyle(c.tint)
                             .disabled(shown.contains(c) ? shown.count == 1 : shown.count >= 4)
-                            .help("同时显示 1 至 4 条曲线")
+                            .help(lang["同时显示 1 至 4 条曲线"])
                     }
                     Divider()
                 }
-                Toggle("网格",isOn:$grid).toggleStyle(.checkbox)
-                Toggle("采样点",isOn:$dots).toggleStyle(.checkbox)
+                Toggle(lang["网格"],isOn:$grid).toggleStyle(.checkbox)
+                Toggle(lang["采样点"],isOn:$dots).toggleStyle(.checkbox)
                 Spacer()
                 if let hover, let sample = source.nearest(hover) {
                     Text("t = \(number(sample.x,4)) s")
                 }
-                Text("时基  \(number(range.width/10, range.width < 1 ? 4 : 2)) s/格")
+                Text(lang.text("时基  %@ s/格", number(range.width/10, range.width < 1 ? 4 : 2)))
             }.monospacedDigit().frame(height:22).padding(.horizontal,6)
             GeometryReader { geo in
                 let width = geo.size.width
@@ -137,24 +138,24 @@ struct Scope: View {
                     })
                     .onTapGesture(count:2) { reset() }
                     .contextMenu {
-                        Button("放大两倍") { zoom(0.5) }
-                        Button("缩小两倍") { zoom(2) }
-                        Button("显示全部") { hold(); viewport = total }
-                        Button("清除游标") { measurement = nil }
-                        Button(live ? "返回实时" : "复位") { reset() }
+                        Button(lang["放大两倍"]) { zoom(0.5) }
+                        Button(lang["缩小两倍"]) { zoom(2) }
+                        Button(lang["显示全部"]) { hold(); viewport = total }
+                        Button(lang["清除游标"]) { measurement = nil }
+                        Button(live ? lang["返回实时"] : lang["复位"]) { reset() }
                     }
             }.insetBox()
             navigator.frame(height:38).insetBox()
             HStack(spacing:12) {
-                Text("窗口  \(number(range.lowerBound,3)) – \(number(range.upperBound,3)) s")
-                Text("跨度  \(number(range.width,3)) s")
+                Text(lang.text("窗口  %@ – %@ s", number(range.lowerBound,3), number(range.upperBound,3)))
+                Text(lang.text("跨度  %@ s", number(range.width,3)))
                 Spacer()
                 if let m = measurement {
                     Text("A  \(number(m.lowerBound,4))    B  \(number(m.upperBound,4))    Δt  \(number(m.width,4)) s")
                         .foregroundStyle(Color.navy).bold()
-                    Button("清除") { measurement = nil }
+                    Button(lang["清除"]) { measurement = nil }
                 } else {
-                    Text("拖动主图使用所选工具  |  拖动下方概览或两端把手调整窗口  |  双击复位")
+                    Text(lang["拖动主图使用所选工具  |  拖动下方概览或两端把手调整窗口  |  双击复位"])
                         .foregroundStyle(Color.muted)
                 }
             }.monospacedDigit().frame(height:24).padding(.horizontal,5)
@@ -168,9 +169,9 @@ struct Scope: View {
         HStack(spacing:4) {
             if live {
                 Button { if frozen == nil { hold() } else { reset() } } label: {
-                    Label(frozen == nil ? "冻结" : "返回实时",systemImage:frozen == nil ? "pause.fill" : "play.fill")
+                    Label(frozen == nil ? lang["冻结"] : lang["返回实时"],systemImage:frozen == nil ? "pause.fill" : "play.fill")
                 }.buttonStyle(Classic(selected:frozen != nil)).keyboardShortcut(" ",modifiers:[])
-                Picker("时窗",selection:$seconds) {
+                Picker(lang["时窗"],selection:$seconds) {
                     ForEach([0.1,0.5,1,2,5,15,30,60],id:\.self) { value in
                         Text(value < 1 ? "\(Int(value*1000)) ms" : "\(Int(value)) s")
                     }
@@ -178,44 +179,44 @@ struct Scope: View {
                 Divider().frame(height:20)
             }
             ForEach(PlotTool.allCases,id:\.self) { item in
-                Button { tool = item } label: { Label(item.rawValue,systemImage:item.symbol) }
+                Button { tool = item } label: { Label(lang[item.rawValue],systemImage:item.symbol) }
                     .buttonStyle(Classic(selected:tool == item))
             }
             Divider().frame(height:20)
-            Button("放大 +") { zoom(0.5) }.keyboardShortcut("=",modifiers:.command)
-            Button("缩小 −") { zoom(2) }.keyboardShortcut("-",modifiers:.command)
-            Button("全览") { hold(); viewport = total }
-            Button("指定窗口…") {
+            Button(lang["放大 +"]) { zoom(0.5) }.keyboardShortcut("=",modifiers:.command)
+            Button(lang["缩小 −"]) { zoom(2) }.keyboardShortcut("-",modifiers:.command)
+            Button(lang["全览"]) { hold(); viewport = total }
+            Button(lang["指定窗口…"]) {
                 hold()
                 startField = number(range.lowerBound,5)
                 endField = number(range.upperBound,5)
                 editingWindow = true
             }.popover(isPresented:$editingWindow) { windowEditor }
-            Button("复位") { reset() }.keyboardShortcut("0",modifiers:.command)
+            Button(lang["复位"]) { reset() }.keyboardShortcut("0",modifiers:.command)
             Spacer()
             if measurement != nil {
-                Button("放大选区") {
+                Button(lang["放大选区"]) {
                     if let m = measurement { viewport = domain.fitting(start:m.lowerBound,length:m.width) }
                 }.disabled(measurement?.width == 0)
             }
-            Text(live ? (frozen == nil ? "实时" : "冻结") : "回放")
+            Text(live ? (frozen == nil ? lang["实时"] : lang["冻结"]) : lang["回放"])
                 .foregroundStyle(live && frozen == nil ? Color.aqua : Color.signal).bold()
         }.bar()
     }
 
     var windowEditor: some View {
         VStack(alignment:.leading,spacing:9) {
-            Text("指定时间窗口（秒）").bold()
-            Text("范围  "+number(domain.lowerBound,5)+" – "+number(domain.upperBound,5)).monospacedDigit()
-            HStack { Text("起点"); TextField("秒",text:$startField) }
-            HStack { Text("终点"); TextField("秒",text:$endField) }
+            Text(lang["指定时间窗口（秒）"]).bold()
+            Text(lang["范围  "]+number(domain.lowerBound,5)+" – "+number(domain.upperBound,5)).monospacedDigit()
+            HStack { Text(lang["起点"]); TextField(lang["秒"],text:$startField) }
+            HStack { Text(lang["终点"]); TextField(lang["秒"],text:$endField) }
             let start = Double(startField) ?? .nan
             let end = Double(endField) ?? .nan
             let valid = start >= domain.lowerBound-0.00001 && end <= domain.upperBound+0.00001 && end-start >= 0.000999
             HStack {
-                Button("取消") { editingWindow = false }
+                Button(lang["取消"]) { editingWindow = false }
                 Spacer()
-                Button("应用") {
+                Button(lang["应用"]) {
                     guard valid else { return }
                     viewport = domain.fitting(start:start,length:end-start)
                     measurement = nil
@@ -280,7 +281,7 @@ struct Scope: View {
     var table: some View {
         VStack(spacing:0) {
             HStack(spacing:0) {
-                ForEach([measurement == nil ? "窗口统计" : "选区统计","光标读数","最小值","最大值","平均值","峰峰值","游标 A","游标 B","B − A"],id:\.self) {
+                ForEach([measurement == nil ? lang["窗口统计"] : lang["选区统计"],lang["光标读数"],lang["最小值"],lang["最大值"],lang["平均值"],lang["峰峰值"],lang["游标 A"],lang["游标 B"],"B − A"],id:\.self) {
                     cell($0)
                 }
             }.fontWeight(.semibold).frame(height:22).background(Color.stripe)

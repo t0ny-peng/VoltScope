@@ -18,6 +18,9 @@ bin="$bundle/Contents/MacOS/VoltScope"
 lib="$bundle/Contents/Frameworks/libusb-1.0.0.dylib"
 test -x "$bin"
 test -s "$bundle/Contents/Resources/libusb-COPYING.txt"
+for table in en.lproj/VoltScope.strings en.lproj/InfoPlist.strings zh-Hans.lproj/InfoPlist.strings; do
+  cmp "../Sources/VoltScope/Resources/$table" "$bundle/Contents/Resources/$table"
+done
 lipo "$bin" -verify_arch arm64
 lipo "$lib" -verify_arch arm64
 otool -L "$bin" | grep -F '@executable_path/../Frameworks/libusb-1.0.0.dylib'

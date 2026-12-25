@@ -2,6 +2,7 @@ import SwiftUI
 import MeterCore
 
 struct ScopeCanvas: View {
+    @Environment(\.appLanguage) private var lang
     let data: [Trace]
     let range: Span
     let selection, measure: Span?
@@ -12,7 +13,7 @@ struct ScopeCanvas: View {
     var body: some View {
         Canvas { context,size in
             draw(&context,size)
-        }.accessibilityLabel("波形图，时间单位秒，各通道纵轴独立缩放")
+        }.accessibilityLabel(lang["波形图，时间单位秒，各通道纵轴独立缩放"])
     }
 
     func draw(_ ctx: inout GraphicsContext,_ size: CGSize) {
@@ -58,10 +59,10 @@ struct ScopeCanvas: View {
             rule(0,start+row,size.width,start+row,.edge)
             label(c.code+"/"+c.unit,6,top+h/2,c.tint,.leading)
             guard let stats = TraceStats(points[...]) else {
-                label("此区间无采样点",left+width/2,top+h/2); continue
+                label(lang["此区间无采样点"],left+width/2,top+h/2); continue
             }
             guard let scale = VerticalScale(low: stats.low, high: stats.high) else {
-                label("数值超出绘图范围",left+width/2,top+h/2); continue
+                label(lang["数值超出绘图范围"],left+width/2,top+h/2); continue
             }
             func y(_ value: Double) -> Double { top + h * (1 - scale.fraction(value)) }
             func pos(_ p:Point) -> CGPoint {

@@ -34,77 +34,79 @@ struct RecordingRules: Equatable, Codable {
 }
 
 struct RulesPanel: View {
+    @Environment(\.appLanguage) private var lang
     @ObservedObject var m: Monitor
     @Environment(\.dismiss) private var dismiss
     @State private var config = RecordingRules()
     private var valid: Bool { config.start.valid && config.stop.valid && config.alarm.valid }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("记录与告警规则").font(.headline)
-            Text("连续满足条件后执行。自动启停只控制本次 CSV，停止或断开后需要重新布防。")
-            editor("开始", $config.start)
-            editor("停止", $config.stop)
+            Text(lang["记录与告警规则"]).font(.headline)
+            Text(lang["连续满足条件后执行。自动启停只控制本次 CSV，停止或断开后需要重新布防。"])
+            editor(lang["开始"], $config.start)
+            editor(lang["停止"], $config.stop)
             Divider()
-            Toggle("启用窗口告警并记录事件", isOn: $config.alertEnabled)
-            editor("告警", $config.alarm)
-            Text("最近事件").bold()
+            Toggle(lang["启用窗口告警并记录事件"], isOn: $config.alertEnabled)
+            editor(lang["告警"], $config.alarm)
+            Text(lang["最近事件"]).bold()
             ScrollView {
                 VStack(alignment: .leading) {
-                    if m.events.isEmpty { Text("暂无事件").foregroundStyle(Color.muted) }
-                    ForEach(m.events.indices, id: \.self) { Text(m.events[$0]) }
+                    if m.events.isEmpty { Text(lang["暂无事件"]).foregroundStyle(Color.muted) }
+                    ForEach(m.events.indices, id: \.self) { Text(m.events[$0].render(lang)) }
                 }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
             }.frame(height: 100).panel(6)
             HStack {
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                if !valid { Text("请检查阈值及持续时间（0–3600 秒）").foregroundStyle(Color.signal) }
+                Button(lang["取消"]) { dismiss() }.keyboardShortcut(.cancelAction)
+                if !valid { Text(lang["请检查阈值及持续时间（0–3600 秒）"]).foregroundStyle(Color.signal) }
                 Spacer()
-                Button("保存规则") { m.configure(config, arm: false); dismiss() }.disabled(!valid)
-                Button("保存并等待自动记录") { m.configure(config, arm: true); dismiss() }
+                Button(lang["保存规则"]) { m.configure(config, arm: false); dismiss() }.disabled(!valid)
+                Button(lang["保存并等待自动记录"]) { m.configure(config, arm: true); dismiss() }
                     .disabled(!valid || !m.canArm)
             }
-        }.padding(16).frame(width: 620).background(Color.chrome).onAppear { config = m.rules }
+        }.padding(16).frame(width: 680).background(Color.chrome).onAppear { config = m.rules }
     }
     private func editor(_ title: String, _ rule: Binding<Rule>) -> some View {
         HStack {
             Text(title).bold()
             Picker("", selection: rule.field) {
-                ForEach(Channel.primary) { Text($0.title).tag($0.rawValue) }
+                ForEach(Channel.primary) { Text(lang[$0.title]).tag($0.rawValue) }
             }.labelsHidden().frame(width: 94)
-            Picker("", selection: rule.above) { Text("高于").tag(true); Text("低于").tag(false) }
+            Picker("", selection: rule.above) { Text(lang["高于"]).tag(true); Text(lang["低于"]).tag(false) }
                 .labelsHidden().frame(width: 85)
-            TextField("阈值", value: rule.threshold, format: .number).frame(width: 90)
+            TextField(lang["阈值"], value: rule.threshold, format: .number).frame(width: 90)
             Text(rule.wrappedValue.channel.unit).frame(width: 20)
             Spacer()
-            Text("持续")
-            TextField("秒", value: rule.delay, format: .number).frame(width: 70)
-            Text("秒")
+            Text(lang["持续"])
+            TextField(lang["秒"], value: rule.delay, format: .number).frame(width: 70)
+            Text(lang["秒"])
         }
     }
 }
 
 struct OfflinePanel: View {
+    @Environment(\.appLanguage) private var lang
     @ObservedObject var m: Monitor
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("从仪表导入离线记录").font(.headline)
-            Text("请先在表上停止记录。读取期间暂停实时采集，保留仪表原件。")
-            Text(m.offlineMessage).foregroundStyle(Color.navy)
+            Text(lang["从仪表导入离线记录"]).font(.headline)
+            Text(lang["请先在表上停止记录。读取期间暂停实时采集，保留仪表原件。"])
+            Text(m.offlineMessage.render(lang)).foregroundStyle(Color.navy)
             ForEach(m.slots) { slot in
                 HStack {
-                    Text("槽位 \(slot.id+1)").bold()
-                    Text("\(slot.count) 点 · \(slot.intervalMS) ms · \(number(slot.mAh,2)) mAh · \(number(slot.Wh,3)) Wh")
+                    Text(lang.text("槽位 %@", slot.id+1)).bold()
+                    Text(lang.text("%@ 点 · %@ ms · %@ mAh · %@ Wh", slot.count, slot.intervalMS, number(slot.mAh,2), number(slot.Wh,3)))
                     Spacer()
-                    Button("导入") { m.readOffline(slot) }.disabled(!m.canReadOffline)
+                    Button(lang["导入"]) { m.readOffline(slot) }.disabled(!m.canReadOffline)
                 }.panel(8)
             }
             HStack {
-                Button("读取槽位") { m.readOffline(nil) }.disabled(!m.canReadOffline)
+                Button(lang["读取槽位"]) { m.readOffline(nil) }.disabled(!m.canReadOffline)
                 Spacer()
-                Button("完成") { dismiss() }
+                Button(lang["完成"]) { dismiss() }
             }
-            Text("需使用 USB 连接，停止录制、自动等待和协议检测后读取。仅导入电压、电流和计算功率。")
+            Text(lang["需使用 USB 连接，停止录制、自动等待和协议检测后读取。仅导入电压、电流和计算功率。"])
                 .foregroundStyle(Color.muted).fixedSize(horizontal: false, vertical: true)
-        }.padding(16).frame(width: 520).background(Color.chrome)
+        }.padding(16).frame(width: 580).background(Color.chrome)
     }
 }

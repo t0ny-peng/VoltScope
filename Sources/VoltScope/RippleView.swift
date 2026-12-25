@@ -4,6 +4,7 @@ import MeterCore
 import UniformTypeIdentifiers
 
 struct RippleView: View {
+    @Environment(\.appLanguage) private var lang
     @ObservedObject var m: Monitor
     // Keep a single publisher while high-rate measurements invalidate body.
     @State private var refreshTimer = Timer.publish(every:0.3,on:.main,in:.common).autoconnect()
@@ -16,33 +17,33 @@ struct RippleView: View {
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             HStack {
-                Picker("分析窗口",selection:$limit) {
-                    ForEach([64,128,256,512,1024,2048,4096,8192],id:\.self) { Text("\($0) 点").tag($0) }
+                Picker(lang["分析窗口"],selection:$limit) {
+                    ForEach([64,128,256,512,1024,2048,4096,8192],id:\.self) { Text(lang.text("%@ 点", $0)).tag($0) }
                 }.frame(width:176).onChange(of:limit) { _,_ in update() }
-                Button(frozen == nil ? "冻结" : "返回实时") {
+                Button(frozen == nil ? lang["冻结"] : lang["返回实时"]) {
                     if frozen == nil { frozen = samples } else { frozen = nil; fileName = nil }
                     update()
                 }.disabled(loading || (frozen == nil && m.live == nil))
-                Button("读取 CSV…") { load() }.disabled(loading)
-                Text(fileName ?? (frozen == nil ? "实时电压" : "冻结快照")).lineLimit(1).truncationMode(.middle)
+                Button(lang["读取 CSV…"]) { load() }.disabled(loading)
+                Text(fileName ?? (frozen == nil ? lang["实时电压"] : lang["冻结快照"])).lineLimit(1).truncationMode(.middle)
                 Spacer()
-                if let s = snapshot { Text("\(s.millivolts.count) 点 · 估计 \(number(s.rate,1)) SPS · Δf \(number(s.resolution,3)) Hz") }
+                if let s = snapshot { Text(lang.text("%@ 点 · 估计 %@ SPS · Δf %@ Hz", s.millivolts.count, number(s.rate,1), number(s.resolution,3))) }
             }.bar()
             if let s = snapshot, !loading {
                 HStack(spacing:14) {
-                    Text("直流 \(number(s.mean,5)) V")
-                    Text("峰峰值 \(number(s.peakToPeak,3)) mV").bold()
-                    Text("交流 RMS \(number(s.rms,3)) mV")
-                    Text("主峰 " + (s.peakHz.map { number($0,2)+" Hz" } ?? "—"))
+                    Text(lang.text("直流 %@ V", number(s.mean,5)))
+                    Text(lang.text("峰峰值 %@ mV", number(s.peakToPeak,3))).bold()
+                    Text(lang.text("交流 RMS %@ mV", number(s.rms,3)))
+                    Text(lang["主峰 "] + (s.peakHz.map { number($0,2)+" Hz" } ?? "—"))
                     Spacer()
-                    Text("每 \(s.blockSize) 点 Vpp  均值 \(number(s.meanBlock,2)) / 最大 \(number(s.maxBlock,2)) mV")
+                    Text(lang.text("每 %@ 点 Vpp  均值 %@ / 最大 %@ mV", s.blockSize, number(s.meanBlock,2), number(s.maxBlock,2)))
                 }.monospacedDigit().panel(6)
-                RippleGraph(title:"交流分量 / mV",values:s.millivolts,end:1000*Double(s.millivolts.count-1)/s.rate,unit:"ms",color:.navy)
-                RippleGraph(title:"幅度谱 / mV",values:s.spectrum,end:s.rate/2,unit:"Hz",color:.aqua)
+                RippleGraph(title:lang["交流分量 / mV"],values:s.millivolts,end:1000*Double(s.millivolts.count-1)/s.rate,unit:"ms",color:.navy)
+                RippleGraph(title:lang["幅度谱 / mV"],values:s.spectrum,end:s.rate/2,unit:"Hz",color:.aqua)
             } else {
-                Text(loading ? "读取中…" : message).frame(maxWidth:.infinity,maxHeight:.infinity).panel(6)
+                Text(loading ? lang["读取中…"] : lang[message]).frame(maxWidth:.infinity,maxHeight:.infinity).panel(6)
             }
-            Text("按末尾可用的整段样本计算，频谱采用 Hann 窗，按平均采样间隔估算。普通 USB 采样最高 1000 SPS，无法显示表内 2 MSa/s 专用纹波。采样抖动、混叠会影响结果。")
+            Text(lang["按末尾可用的整段样本计算，频谱采用 Hann 窗，按平均采样间隔估算。普通 USB 采样最高 1000 SPS，无法显示表内 2 MSa/s 专用纹波。采样抖动、混叠会影响结果。"])
                 .foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
         }.padding(6).onAppear { update() }
         .onChange(of:m.waveformRevision) { _,_ in

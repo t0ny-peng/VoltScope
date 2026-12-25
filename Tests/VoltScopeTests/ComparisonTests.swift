@@ -24,6 +24,10 @@ final class ComparisonTests: XCTestCase {
         let pdf = try XCTUnwrap(PDFDocument(data:report.pdf()))
         XCTAssertEqual(pdf.pageCount,1)
         XCTAssertTrue(pdf.string?.contains("VoltScope") == true)
+        let english = try XCTUnwrap(PDFDocument(data:report.pdf(language:.english)))
+        XCTAssertEqual(english.pageCount, 1)
+        XCTAssertTrue(english.string?.contains("Current comparison") == true)
+        XCTAssertFalse(english.string?.contains("电流对比") == true)
         XCTAssertEqual(try Comparison.load(files,channel:.cc1).failures.count,2)
     }
 }

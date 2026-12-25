@@ -48,10 +48,10 @@ struct RecordingFile: Hashable {
     @Published var requested: SampleRate?
     // A warning must block further power control, but it does not invalidate
     // passive readings. During manual PD only a verified, fresh output qualifies.
-    private var measurementBlock: String? {
+    private var measurementBlock: DisplayMessage? {
         if link == nil { return "未连接仪表" }
         if pending { return "正在启动自动检测" }
-        if cooldown > 0 { return "自动检测保护剩余 \(cooldown) 秒" }
+        if cooldown > 0 { return .cooldown(cooldown) }
         if capturing { return "请先停止 PD 监听" }
         if readingOffline { return "正在导入表内记录" }
         if requested != nil { return "正在切换采样率" }
@@ -69,7 +69,7 @@ struct RecordingFile: Hashable {
         }
         return live == nil ? "等待实时读数" : nil
     }
-    var rateDisabledReason: String? {
+    var rateDisabledReason: DisplayMessage? {
         if link?.sampleRates.isEmpty == true { return "此连接不支持切换采样率" }
         if journal != nil { return "请先停止记录" }
         if armed { return "请先取消自动等待" }
@@ -77,7 +77,7 @@ struct RecordingFile: Hashable {
         return rate == nil ? "等待读取仪表采样率" : nil
     }
     var rateEnabled: Bool { rateDisabledReason == nil }
-    var recordingDisabledReason: String? {
+    var recordingDisabledReason: DisplayMessage? {
         if journal != nil { return "正在记录" }
         if channels.isEmpty { return "请先选择记录通道" }
         return measurementBlock
@@ -89,11 +89,11 @@ struct RecordingFile: Hashable {
     }
     @Published private(set) var rules = RecordingRules()
     @Published private(set) var armed = false
-    @Published private(set) var alarmText: String?
-    @Published private(set) var events = [String]()
+    @Published private(set) var alarmText: DisplayMessage?
+    @Published private(set) var events = [DisplayMessage]()
     @Published private(set) var slots = [OfflineSlot]()
     @Published private(set) var readingOffline = false
-    @Published private(set) var offlineMessage = "点击「读取槽位」查看仪表内的记录。"
+    @Published private(set) var offlineMessage: DisplayMessage = "点击「读取槽位」查看仪表内的记录。"
     private var startTimer = RuleTimer(), stopTimer = RuleTimer(), alarmTimer = RuleTimer()
     @Published var capturePending = false
     @Published private(set) var captureHz = 0
@@ -121,8 +121,12 @@ struct RecordingFile: Hashable {
         armed = arm
     }
     func disarm() { armed = false }
-    private func log(_ text: String) {
-        events.insert(Date.now.formatted(date: .omitted, time: .standard) + "  " + text, at: 0)
+    private func log(_ text: DisplayMessage) {
+        let date = Date.now
+        events.insert(DisplayMessage { lang in
+            let style = Date.FormatStyle(date: .omitted, time: .standard, locale: Locale(identifier:lang.rawValue))
+            return date.formatted(style) + "  " + text.render(lang)
+        }, at: 0)
         if events.count > 100 { events.removeLast() }
     }
     private func evaluate(_ s: Reading) {
@@ -130,7 +134,7 @@ struct RecordingFile: Hashable {
             if alarmTimer.matches(rules.alarm, s) {
                 if alarmText == nil {
                     let c = rules.alarm.channel
-                    let text = "\(c.title)告警 · \(number(s[c])) \(c.unit)"
+                    let text = DisplayMessage { $0.text("%@告警 · %@ %@", $0[c.title], number(s[c]), c.unit) }
                     alarmText = text
                     log(text)
                 }
@@ -161,13 +165,13 @@ struct RecordingFile: Hashable {
         case let .imported(slot, data):
             do {
                 try FileManager.default.createDirectory(at: recordingFolder, withIntermediateDirectories: true)
-                let file = recordingFolder.appendingPathComponent("C2 槽位\(slot.id+1) \(UUID().uuidString.prefix(8)).csv")
+                let file = recordingFolder.appendingPathComponent("C2 Slot-\(slot.id+1) \(UUID().uuidString.prefix(8)).csv")
                 try data.write(to: file, options: .withoutOverwriting)
                 refresh()
                 selectedRecording = recordings.first { $0.url == file.resolvingSymlinksInPath() }
-                offlineMessage = "已导入 \(slot.count) 点 · \(file.lastPathComponent)"
-            } catch { offlineMessage = error.localizedDescription }
-        case .failed(let reason): slots = []; offlineMessage = reason
+                offlineMessage = DisplayMessage { $0.text("已导入 %@ 点 · %@", slot.count, file.lastPathComponent) }
+            } catch { offlineMessage = DisplayMessage(error.localizedDescription) }
+        case .failed(let reason): slots = []; offlineMessage = DisplayMessage(reason)
         }
     }
 
@@ -181,7 +185,7 @@ struct RecordingFile: Hashable {
     @Published private(set) var recordings: [RecordingFile] = []
     @Published var selectedRecording: RecordingFile?
     @Published private(set) var recordingRevision = 0
-    @Published private(set) var archiveError: String?
+    @Published private(set) var archiveError: DisplayMessage?
     @Published var error: String?
     @Published var results: [Detection] = []
     @Published var pending = false
@@ -247,10 +251,10 @@ struct RecordingFile: Hashable {
         link?.supportsScan == true && idle && !warning &&
         live != nil && scanGuard.ready(at: now())
     }
-    var scanMessage: String {
+    var scanMessage: DisplayMessage {
         if pending { return "等待新的空载读数…" }
         if pdStatus.active { return "PD 控制期间严禁接入负载。" }
-        if cooldown > 0 { return "自动检测保护剩余 \(cooldown) 秒。" }
+        if cooldown > 0 { return .cooldown(cooldown) }
         if warning { return "请先完成断电检查。" }
         if link?.supportsScan == false { return "蓝牙仅支持读取，请改用 USB。" }
         if capturing { return "请先停止 PD 监听。" }
@@ -306,7 +310,7 @@ struct RecordingFile: Hashable {
                 } catch { failure = error }
             }
         }
-        archiveError = failure.map { "部分记录无法读取。\($0.localizedDescription)" }
+        archiveError = failure.map { error in DisplayMessage { $0.text("部分记录无法读取。%@", error.localizedDescription) } }
         recordings = files.sorted {
             if $0.url.lastPathComponent == $1.url.lastPathComponent { return $0.relativePath < $1.relativePath }
             return $0.url.lastPathComponent > $1.url.lastPathComponent
@@ -317,7 +321,7 @@ struct RecordingFile: Hashable {
         recordingRevision += 1
     }
 
-    func deleteRecording(_ file: RecordingFile, moveToTrash: (URL) throws -> Void = {
+    func deleteRecording(_ file: RecordingFile, language: AppLanguage = .chinese, moveToTrash: (URL) throws -> Void = {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     }) {
         defer { refresh() }
@@ -333,7 +337,7 @@ struct RecordingFile: Hashable {
             }
             try moveToTrash(url)
         } catch {
-            self.error = "无法将「\(file.relativePath)」移到废纸篓。\n\(error.localizedDescription)"
+            self.error = language.text("无法将「%@」移到废纸篓。\n%@", file.relativePath, error.localizedDescription)
         }
     }
 

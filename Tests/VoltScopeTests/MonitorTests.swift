@@ -281,12 +281,14 @@ extension MonitorTests {
         XCTAssertTrue(monitor.recordings.isEmpty)
         for warning in [false, true] {
             monitor.warning = warning
-            let renderer = ImageRenderer(content: Dashboard(m: monitor))
-            for size in [CGSize(width: 1240, height: 820), CGSize(width: 1863, height: 1208)] {
-                renderer.proposedSize = ProposedViewSize(size)
-                var measured = CGSize.zero
-                renderer.render { renderedSize, _ in measured = renderedSize }
-                XCTAssertEqual(measured, size, "Empty history, warning visible: \(warning)")
+            for language in AppLanguage.allCases {
+                let renderer = ImageRenderer(content: Dashboard(m: monitor, lang: .constant(language)))
+                for size in [CGSize(width: 1240, height: 820), CGSize(width: 1863, height: 1208)] {
+                    renderer.proposedSize = ProposedViewSize(size)
+                    var measured = CGSize.zero
+                    renderer.render { renderedSize, _ in measured = renderedSize }
+                    XCTAssertEqual(measured, size, "Empty history, warning visible: \(warning)")
+                }
             }
         }
     }
@@ -457,12 +459,14 @@ extension MonitorTests {
             for warning in [true, false] {
                 s.monitor.warning = warning
                 for size in [CGSize(width: 1040, height: 706), CGSize(width: 1863, height: 1208)] {
-                    let renderer = ImageRenderer(content: Dashboard(m: s.monitor))
-                    renderer.proposedSize = ProposedViewSize(size)
-                    var actual = CGSize.zero
-                    renderer.render { measured, _ in actual = measured }
-                    XCTAssertEqual(actual.width, size.width, accuracy: 0.01, "\(page) \(warning)")
-                    XCTAssertEqual(actual.height, size.height, accuracy: 0.01, "\(page) \(warning)")
+                    for language in AppLanguage.allCases {
+                        let renderer = ImageRenderer(content: Dashboard(m: s.monitor, lang: .constant(language)))
+                        renderer.proposedSize = ProposedViewSize(size)
+                        var actual = CGSize.zero
+                        renderer.render { measured, _ in actual = measured }
+                        XCTAssertEqual(actual.width, size.width, accuracy: 0.01, "\(language) \(page) \(warning)")
+                        XCTAssertEqual(actual.height, size.height, accuracy: 0.01, "\(language) \(page) \(warning)")
+                    }
                 }
             }
         }
@@ -492,12 +496,14 @@ extension MonitorTests {
         s.meter.emit(.pdStatus(.ready([.v5,.v9],.v5)))
         try await waitFor { m.canSelectPD(.v9) }
         for size in [CGSize(width:1040,height:706), CGSize(width:1863,height:1208)] {
-            let renderer = ImageRenderer(content:Dashboard(m:m))
-            renderer.proposedSize = ProposedViewSize(size)
-            var actual = CGSize.zero
-            renderer.render { measured, _ in actual = measured }
-            XCTAssertEqual(actual.width, size.width, accuracy:0.01)
-            XCTAssertEqual(actual.height, size.height, accuracy:0.01)
+            for language in AppLanguage.allCases {
+                let renderer = ImageRenderer(content:Dashboard(m:m, lang: .constant(language)))
+                renderer.proposedSize = ProposedViewSize(size)
+                var actual = CGSize.zero
+                renderer.render { measured, _ in actual = measured }
+                XCTAssertEqual(actual.width, size.width, accuracy:0.01)
+                XCTAssertEqual(actual.height, size.height, accuracy:0.01)
+            }
         }
         m.confirmPD(.v15)
         XCTAssertTrue(s.meter.selected.isEmpty)
@@ -626,7 +632,8 @@ extension MonitorTests {
         s.sample(112)
         try await waitFor { m.live?.time == 112 }
         XCTAssertEqual(m.cooldown,120)
-        XCTAssertTrue(m.rateDisabledReason?.contains("120") == true)
+        XCTAssertTrue(m.rateDisabledReason?.render(.chinese).contains("120") == true)
+        XCTAssertEqual(m.rateDisabledReason?.render(.english), "Detection lockout · 120 s left")
         m.changeRate(.s500)
         m.beginRecording()
         XCTAssertTrue(s.meter.rates.isEmpty)
@@ -754,5 +761,33 @@ extension MonitorTests {
         XCTAssertEqual(m.waveformSamples.map(\.time),[105,106])
         m.endRecording()
         XCTAssertEqual(try Series.read(file).points.map(\.x),[0,1,2,3])
+    }
+}
+
+extension MonitorTests {
+    func testLanguageChangeKeepsRecordingAndWarning() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        m.warning = true
+        m.beginRecording()
+        let file = try XCTUnwrap(m.journal?.url)
+        let settings = AppStorage(wrappedValue: AppLanguage.chinese, AppLanguage.preferenceKey, store: s.defaults)
+        let dashboard = Dashboard(m: m, lang: settings.projectedValue)
+        dashboard.lang = .english
+        XCTAssertEqual(s.defaults.string(forKey: AppLanguage.preferenceKey), "en")
+        s.sample(104, amps: 1)
+        try await waitFor { m.live?.time == 104 }
+        XCTAssertEqual(m.journal?.url, file)
+        XCTAssertTrue(m.warning)
+        XCTAssertEqual(s.meter.opens, 1)
+        XCTAssertEqual(s.meter.scans, 0)
+        XCTAssertEqual(s.meter.pdStarts, 0)
+        XCTAssertTrue(s.meter.selected.isEmpty)
+        XCTAssertTrue(s.meter.rates.isEmpty)
+        m.endRecording()
+        XCTAssertEqual(try Series.read(file, channel: .current).count, 2)
     }
 }

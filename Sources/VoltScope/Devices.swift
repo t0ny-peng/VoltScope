@@ -148,27 +148,28 @@ final class BluetoothLink: NSObject, MeterTransport, CBPeripheralDelegate {
 }
 
 struct DevicesPanel: View {
+    @Environment(\.appLanguage) private var lang
     @ObservedObject var m: Monitor
     @ObservedObject var list: BluetoothList
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("设备管理").font(.headline)
+            Text(lang["设备管理"]).font(.headline)
             HStack {
-                Text("当前连接   \(m.link?.label ?? "无")   \(m.name)  \(m.firmware)")
+                Text(lang.text("当前连接   %@   %@  %@", lang[m.link?.label ?? "无"], m.name, m.firmware))
                 Spacer()
                 if m.link != nil {
-                    Button("断开") { m.disconnect() }.disabled(!m.idle)
+                    Button(lang["断开"]) { m.disconnect() }.disabled(!m.idle)
                 }
             }.panel(8)
-            Text("切换前请停止录制和检测，再断开当前设备。").foregroundStyle(Color.muted)
+            Text(lang["切换前请停止录制和检测，再断开当前设备。"]).foregroundStyle(Color.muted)
             HStack {
-                Button("连接 USB") { m.connect(); dismiss() }
-                Button("搜索蓝牙…") { list.search() }
+                Button(lang["连接 USB"]) { m.connect(); dismiss() }
+                Button(lang["搜索蓝牙…"]) { list.search() }
                 Spacer()
-                Text("蓝牙只读 · 按回复速度采集").foregroundStyle(Color.navy)
+                Text(lang["蓝牙只读 · 按回复速度采集"]).foregroundStyle(Color.navy)
             }.disabled(m.link != nil)
-            Text(list.message)
+            Text(lang[list.message])
             ScrollView {
                 ForEach(list.devices.keys.sorted(by: { $0.uuidString < $1.uuidString }), id: \.self) { id in
                     if let peer = list.devices[id] {
@@ -176,13 +177,13 @@ struct DevicesPanel: View {
                             Text(peer.name ?? "C2").bold()
                             Text(String(id.uuidString.suffix(6))).foregroundStyle(Color.muted)
                             Spacer()
-                            Button("连接蓝牙") { m.connect(using: BluetoothLink(peer, list: list)); dismiss() }
+                            Button(lang["连接蓝牙"]) { m.connect(using: BluetoothLink(peer, list: list)); dismiss() }
                                 .disabled(m.link != nil)
                         }.panel(6)
                     }
                 }
             }.frame(height: 140)
-            HStack { Spacer(); Button("关闭") { dismiss() } }
-        }.padding(16).frame(width: 520).background(Color.chrome).onDisappear { list.stop() }
+            HStack { Spacer(); Button(lang["关闭"]) { dismiss() } }
+        }.padding(16).frame(width: 580).background(Color.chrome).onDisappear { list.stop() }
     }
 }

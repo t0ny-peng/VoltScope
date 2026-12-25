@@ -13,6 +13,11 @@ cp .build/release/VoltScope "$bin"
 cp "$prefix/lib/libusb-1.0.0.dylib" "$lib"
 chmod u+w "$bin" "$lib"
 cp "$prefix/COPYING" "$app/Contents/Resources/libusb-COPYING.txt"
+for locale in en zh-Hans; do
+  resources="Sources/VoltScope/Resources/$locale.lproj"
+  plutil -lint "$resources"/*.strings
+  ditto "$resources" "$app/Contents/Resources/$locale.lproj"
+done
 old="$(otool -L "$bin" | awk '/libusb.*dylib/ {print $1;exit}')"
 install_name_tool -change "$old" '@executable_path/../Frameworks/libusb-1.0.0.dylib' "$bin"
 install_name_tool -id '@rpath/libusb-1.0.0.dylib' "$lib"
@@ -25,10 +30,11 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>VoltScope</string>
 <key>CFBundleExecutable</key><string>VoltScope</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>14</string>
-<key>CFBundleShortVersionString</key><string>1.13</string>
+<key>CFBundleVersion</key><string>15</string>
+<key>CFBundleShortVersionString</key><string>2.0</string>
+<key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
-<key>NSBluetoothAlwaysUsageDescription</key><string>搜索并连接您的 C2 蓝牙测量仪，读取电压、电流和协议数据。</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Find and connect to C2 meters to read voltage, current and protocol data over Bluetooth.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>

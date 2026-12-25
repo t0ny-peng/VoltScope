@@ -4,7 +4,9 @@ public struct Accessory: Equatable {
     public let vendor, product: Int
     public let cable: Bool
     public let active: Bool
-    public let specification: String
+    private let cableWord: UInt32?
+    private let modern: Bool
+    public var specification: String { specification(localize: { $0 }) }
     public let revision: Int
 
     public init?(identity p: PDPacket) {
@@ -18,18 +20,25 @@ public struct Accessory: Equatable {
         active = kind == 4
         if cable {
             guard kind == 3 || kind == 4, p.words.count >= 5 else { return nil }
-            let word = p.words[4]
-            let amps = ["默认电流","3 A","5 A","电流未定义"][Int(word >> 5 & 3)]
-            let modern = p.header >> 6 & 3 >= 2
-            let volts = modern ? Int(word >> 9 & 3) * 10 + 20 : 20
-            let speed = ["USB 2.0","5 Gbps","10 Gbps","USB4 Gen 3","USB4 Gen 4"]
-            let index = Int(word & 7)
-            let label = index < speed.count ? speed[index] : "速度代码 \(index)"
-            specification = "\(active ? "主动" : "被动")线缆 · \(amps) · \(volts) V · \(label)"
+            cableWord = p.words[4]
         } else {
             guard p.source else { return nil }
-            specification = vendor == 0x05ac ? "Apple 厂商标识" : "供电端设备"
+            cableWord = nil
         }
+        modern = p.header >> 6 & 3 >= 2
+    }
+
+    public func specification(localize: (String) -> String) -> String {
+        guard let word = cableWord else {
+            return localize(vendor == 0x05ac ? "Apple 厂商标识" : "供电端设备")
+        }
+        let amps = ["默认电流","3 A","5 A","电流未定义"][Int(word >> 5 & 3)]
+        let volts = modern ? Int(word >> 9 & 3) * 10 + 20 : 20
+        let speed = ["USB 2.0","5 Gbps","10 Gbps","USB4 Gen 3","USB4 Gen 4"]
+        let index = Int(word & 7)
+        let label = index < speed.count ? speed[index] : localize("速度代码") + " \(index)"
+        let type = localize(active ? "主动线缆" : "被动线缆")
+        return "\(type) · \(localize(amps)) · \(volts) V · \(label)"
     }
 }
 
