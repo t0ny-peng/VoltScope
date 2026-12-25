@@ -2,7 +2,7 @@ import SwiftUI
 import MeterCore
 
 enum Page: String, CaseIterable {
-    case live = "实时监测", history = "历史记录", scan = "协议检测", pd = "PD 分析", compare = "对比报告"
+    case live = "实时监测", history = "历史记录", scan = "协议检测", pd = "PD 分析", compare = "对比报告", accessories = "工具"
     var symbol: String {
         switch self {
         case .live: "waveform.path.ecg"
@@ -10,6 +10,7 @@ enum Page: String, CaseIterable {
         case .scan: "bolt.shield"
         case .pd: "list.bullet.rectangle"
         case .compare: "chart.line.uptrend.xyaxis"
+        case .accessories: "wrench.and.screwdriver"
         }
     }
 }

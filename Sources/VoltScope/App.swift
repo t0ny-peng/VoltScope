@@ -143,6 +143,7 @@ struct Dashboard: View {
                     .frame(maxWidth: .infinity).padding(4).background(Color.orange.opacity(0.2))
             }
             switch m.page {
+            case .accessories: AccessoryView(m: m)
             case .compare: ComparisonPage(m: m)
             case .pd: PDView(m: m)
             case .live: LiveView(m:m)

@@ -1,4 +1,4 @@
-# VoltScope 1.8
+# VoltScope 1.9
 
 [![CI](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml)
 [下载最新版本](https://github.com/t0ny-peng/VoltScope/releases/latest)
@@ -70,12 +70,12 @@ swift test -c release --parallel --num-workers 2
 
 ## 自动构建与发布
 
-GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.8` 或 `v1.8.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
+GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.9` 或 `v1.9.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
 
-将两个文件下载到同一目录后，可按以下方式校验 v1.8。
+将两个文件下载到同一目录后，可按以下方式校验 v1.9。
 
 ```sh
-shasum -a 256 -c VoltScope-v1.8-macOS-arm64.zip.sha256
+shasum -a 256 -c VoltScope-v1.9-macOS-arm64.zip.sha256
 ```
 
 ## 资料
@@ -98,3 +98,7 @@ shasum -a 256 -c VoltScope-v1.8-macOS-arm64.zip.sha256
 ## v1.8 · 对比报告
 
 选择 1 至 4 条记录及共同的测量通道，按相对起点叠加显示。可导出含图表与全程统计的单页 PDF。电量和能量为有符号梯形积分，覆盖文件中所有相邻点，包括间断，长时间缺测会影响估算。缺少功率列时可由电压和电流计算能量。
+
+## v1.9 · 工具
+
+从最近一次 PD 抓包中的 Discover Identity 应答解析 E-Marker 线缆声明及电源厂商（含 Apple VID）。参考 [USB PD 身份字段](https://github.com/torvalds/linux/blob/master/include/linux/usb/pd_vdo.h)。Apple 充电器还可读取 Mac 当前电源适配器的系统信息，或选择 C2 屏幕照片由 Vision 在本地识别 SN 等文字，需人工核对。线阻采用两组电压、电流均值估算，扣除参考回路可估算额外阻抗。上述工具不通过 USB 遥控 C2 的专用读码或负载开关。

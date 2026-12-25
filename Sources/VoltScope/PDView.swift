@@ -8,6 +8,7 @@ struct PacketLog {
         let time: Double
         let detail: String
     }
+    private(set) var cable: Accessory?, provider: Accessory?
     var hz = 0
     private(set) var total = 0, errors = 0
     private(set) var profiles = [UInt32]()
@@ -15,6 +16,9 @@ struct PacketLog {
     private(set) var rows = [Row]()
     mutating func append(_ p: PDPacket) {
         total += 1
+        if let identity = Accessory(identity:p) {
+            if identity.cable { cable = identity } else { provider = identity }
+        }
         var detail = p.hex
         if !p.valid { errors += 1; detail = "CRC / EOP 错误  " + detail }
         else if p.sop == "SOP", !p.extended, !p.words.isEmpty {
