@@ -51,6 +51,7 @@ public enum MeterEvent {
     case result(Int, Bool, String)
     case scanSent, scanDenied
     case offline(OfflineResult)
+    case capture(Bool, Int), packet(PDPacket)
     case closed(String)
 }
 
@@ -91,11 +92,13 @@ public struct ScanGuard {
 }
 
 enum Command {
+    case sniff(Bool)
     case directory, download(OfflineSlot)
     case identity, start, stop, scan, queryRate, setRate(SampleRate)
     var bytes: [UInt8] {
         let body: [UInt8]
         switch self {
+        case .sniff(let enabled): body = [12,2,enabled ? 1 : 0,0]
         case .directory: body = [8,2,0,5]
         case .download(let slot): body = [9,4,0,UInt8(slot.id),UInt8(truncatingIfNeeded: slot.count),UInt8(slot.count >> 8)]
         case .queryRate: body = [3,4,0,0,0,0]
@@ -113,6 +116,7 @@ enum Command {
 }
 
 struct Decoder {
+    private var pd: PDDecoder?
     var rate: SampleRate = .s2
     private var lastTime: Double?
     private var buffer: [UInt8] = []
@@ -123,7 +127,7 @@ struct Decoder {
             buffer.removeFirst(start)
             guard buffer.count >= 3 else { return events }
             let size = Int(buffer[2]) + 4
-            guard size <= 63, [1,3,4,6,0x19].contains(buffer[1]) else {
+            guard size <= 63, [1,3,4,6,12,13,0x19].contains(buffer[1]) else {
                 buffer.removeFirst()
                 continue
             }
@@ -133,7 +137,14 @@ struct Decoder {
                 continue
             }
             let data = Array(buffer[3..<(size-1)])
-            if buffer[1] == 4 && data.count == 57 {
+            if buffer[1] == 12 && data.count == 6 {
+                let hz = data[2...].reversed().reduce(0) { $0 * 256 + Int($1) }
+                let on = data[0] == 1 && (1200000...12000000).contains(hz)
+                pd = on ? PDDecoder(hz: hz) : nil
+                events.append(.capture(on,hz))
+            } else if buffer[1] == 13, data.count == 59 {
+                if let packets = pd?.push(data) { events += packets.map(MeterEvent.packet) }
+            } else if buffer[1] == 4 && data.count == 57 {
                 // The last sample is stamped on receipt. Fit earlier samples
                 // into the preceding interval if the host delivered frames in bursts.
                 let previous = lastTime ?? (time - Double(rate.slots)/Double(rate.rawValue))

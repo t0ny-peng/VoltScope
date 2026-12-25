@@ -100,6 +100,7 @@ struct Dashboard: View {
                     }.buttonStyle(Classic(selected:m.page == page))
                 }
                 Spacer()
+                if m.capturing { Button("PD 抓包中…") { m.page = .pd } }
                 Text(m.status).lineLimit(1).foregroundStyle(Color.muted)
                 Button("设备管理…") { showDevices = true }
                     .sheet(isPresented: $showDevices) { DevicesPanel(m: m, list: bluetooth) }
@@ -142,6 +143,7 @@ struct Dashboard: View {
                     .frame(maxWidth: .infinity).padding(4).background(Color.orange.opacity(0.2))
             }
             switch m.page {
+            case .pd: PDView(m: m)
             case .live: LiveView(m:m)
             case .history: Archive(m:m)
             case .scan: VStack(spacing:8) { ScanPage(m:m) }.padding(10)

@@ -7,6 +7,8 @@ public final class C2USB: MeterTransport {
     private let lock = NSLock()
     private var stopped = false
     public let sampleRates = SampleRate.allCases
+    private var captureRequest: Bool?
+    public func capture(_ enabled: Bool) { lock.withLock { captureRequest = enabled } }
     private var requestedRate: SampleRate?
     public func setRate(_ rate: SampleRate) {
         lock.withLock { if !stopped { requestedRate = rate } }
@@ -128,11 +130,29 @@ public final class C2USB: MeterTransport {
         sink.yield(.rate(initial))
         settle()
         try send(.start)
-        defer { try? send(.stop) }
+        var capturing = false
+        var captureDeadline: Double?
+        defer {
+            if capturing || captureDeadline != nil { try? send(.sniff(false)) }
+            try? send(.stop)
+        }
         var lastReading = now
         var scanLock = ScanGuard()
         var scanTime: Double?
         while !lock.withLock({ stopped }) {
+            if let enabled = lock.withLock({ () -> Bool? in
+                defer { captureRequest = nil }
+                return captureRequest
+            }) {
+                guard !enabled || (now - (scanTime ?? -.infinity) >= 120 && lock.withLock({ pending == nil })) else {
+                    sink.yield(.capture(false,0))
+                    continue
+                }
+                try send(.sniff(enabled))
+                captureDeadline = now + 3
+                scanLock = ScanGuard()
+            }
+            if let deadline = captureDeadline, now > deadline { throw Failure("PD 分析模式未确认，请重新连接。") }
             let archive = lock.withLock { () -> ArchiveRequest? in
                 defer { archiveRequest = nil }
                 return archiveRequest
@@ -206,6 +226,11 @@ public final class C2USB: MeterTransport {
                     fresh = true
                     lastReading = s.time
                     scanLock.observe(s)
+                case .capture(let enabled, _):
+                    capturing = enabled
+                    captureDeadline = nil
+                    lastReading = now
+                    scanLock = ScanGuard()
                 case .result: scanTime = now
                 case .rate: continue
                 default: break
@@ -217,7 +242,7 @@ public final class C2USB: MeterTransport {
             if let request = lock.withLock({ pending }), fresh || now-request > 2 {
                 try lock.withLock {
                     pending = nil
-                    guard !stopped, fresh, lastReading >= request, now-request <= 2,
+                    guard !stopped, !capturing, captureDeadline == nil, fresh, lastReading >= request, now-request <= 2,
                           scanLock.ready(at: now), now - (scanTime ?? -.infinity) > 120 else {
                         sink.yield(.scanDenied)
                         return
@@ -228,7 +253,7 @@ public final class C2USB: MeterTransport {
                     try send(.scan)
                 }
             }
-            if now-lastReading > 5 && now-(scanTime ?? -.infinity) > 120 {
+            if !capturing && captureDeadline == nil && now-lastReading > 5 && now-(scanTime ?? -.infinity) > 120 {
                 throw Failure("未收到有效测量帧，请检查测试仪后重新连接。")
             }
         }

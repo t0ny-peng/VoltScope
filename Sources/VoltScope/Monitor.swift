@@ -2,12 +2,13 @@ import SwiftUI
 import MeterCore
 
 enum Page: String, CaseIterable {
-    case live = "实时监测", history = "历史记录", scan = "协议检测"
+    case live = "实时监测", history = "历史记录", scan = "协议检测", pd = "PD 分析"
     var symbol: String {
         switch self {
         case .live: "waveform.path.ecg"
         case .history: "clock.arrow.circlepath"
         case .scan: "bolt.shield"
+        case .pd: "list.bullet.rectangle"
         }
     }
 }
@@ -54,7 +55,18 @@ struct RecordingFile: Hashable {
     @Published private(set) var readingOffline = false
     @Published private(set) var offlineMessage = "点击「读取槽位」查看仪表内的记录。"
     private var startTimer = RuleTimer(), stopTimer = RuleTimer(), alarmTimer = RuleTimer()
-    var idle: Bool { !readingOffline && !armed && !scanning && requested == nil && journal == nil }
+    @Published var capturePending = false
+    @Published private(set) var captureHz = 0
+    @Published private(set) var pdLog = PacketLog()
+    var capturing: Bool { capturePending || captureHz > 0 }
+    func toggleCapture() {
+        guard let usb = link as? C2USB, !capturePending,
+              captureHz > 0 || (idle && !warning && live != nil) else { return }
+        if captureHz == 0 { pdLog = PacketLog() }
+        capturePending = true
+        usb.capture(captureHz == 0)
+    }
+    var idle: Bool { !capturing && !readingOffline && !armed && !scanning && requested == nil && journal == nil }
     var canArm: Bool { idle && live != nil && !channels.isEmpty }
     var canReadOffline: Bool { idle && !warning && link is C2USB && live != nil }
 
@@ -280,6 +292,13 @@ struct RecordingFile: Hashable {
                 case let .passive(text):
                     if text != passive { passive = text }
                 case let .sample(s): ingest(s)
+                case .capture(let enabled, let hz):
+                    if !enabled && capturePending && captureHz == 0 { error = "设备未能启用 PD 抓包。" }
+                    capturePending = false
+                    captureHz = enabled ? hz : 0
+                    if enabled { pdLog.hz = hz }
+                    scanGuard = ScanGuard()
+                case .packet(let p): if captureHz > 0 { pdLog.append(p) }
                 case .offline(let result): acceptOffline(result)
                 case .scanSent:
                     pending = false
@@ -294,6 +313,8 @@ struct RecordingFile: Hashable {
                     results.append(Detection(index: n, supported: supported, text: text))
                 case let .closed(message):
                     endRecording()
+                    capturePending = false
+                    captureHz = 0
                     readingOffline = false
                     slots = []
                     offlineMessage = "请连接 USB 并重新读取。"
@@ -336,7 +357,7 @@ struct RecordingFile: Hashable {
     }
 
     func beginRecording() {
-        guard let sample = live, !readingOffline, journal == nil, !scanning, requested == nil else { return }
+        guard let sample = live, !capturing, !readingOffline, journal == nil, !scanning, requested == nil else { return }
         do {
             let new = try Journal(directory: recordingFolder, channels: channels)
             try new.append(sample)
