@@ -57,10 +57,11 @@ public struct Series: Sendable {
     public var minimum = Double.infinity, maximum = -Double.infinity, mean = 0.0
     public var duration: Double { points.last?.x ?? 0 }
     public var channels: [Channel] = []
+    public private(set) var channel: Channel?
 
     // Stream only the selected column. Bound graph memory while retaining
     // excursions; statistics always include every complete row.
-    public static func read(_ url: URL, channel: Channel? = nil) throws -> Series {
+    public static func read(_ url: URL, channel: Channel? = nil, fallbackToFirstChannel: Bool = false) throws -> Series {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var series = Series()
@@ -76,8 +77,11 @@ public struct Series: Sendable {
                 if column == 0 {
                     series.channels = parts.dropFirst().compactMap { Channel(rawValue: String($0)) }
                     guard parts.first == "elapsed_s", series.channels.count == parts.count-1,
-                          let selected = channel ?? series.channels.first,
-                          let i = series.channels.firstIndex(of: selected) else { throw JournalError.invalid }
+                          !series.channels.isEmpty else { throw JournalError.invalid }
+                    let index = channel.flatMap { series.channels.firstIndex(of: $0) }
+                    if channel != nil && index == nil && !fallbackToFirstChannel { throw JournalError.invalid }
+                    let i = index ?? 0
+                    series.channel = series.channels[i]
                     column = i+1
                     continue
                 }

@@ -174,7 +174,7 @@ extension MonitorTests {
         try await waitFor { s.monitor.link == nil }
         XCTAssertNil(s.monitor.live)
         XCTAssertNil(s.monitor.journal)
-        XCTAssertEqual(s.monitor.recordings.map(\.lastPathComponent), [file.lastPathComponent])
+        XCTAssertEqual(s.monitor.recordings.map(\.url.lastPathComponent), [file.lastPathComponent])
         let saved = try Series.read(file, channel: .current)
         XCTAssertEqual(saved.channels, [.current, .cc2])
         XCTAssertEqual(saved.points.map(\.x), [0, 0.5])
@@ -188,7 +188,7 @@ extension MonitorTests {
         XCTAssertEqual(s.monitor.charge, 0)
         XCTAssertNil(s.monitor.started)
         XCTAssertTrue(s.monitor.samples.isEmpty)
-        XCTAssertEqual(s.monitor.recordings.map(\.lastPathComponent), [file.lastPathComponent])
+        XCTAssertEqual(s.monitor.recordings.map(\.url.lastPathComponent), [file.lastPathComponent])
         XCTAssertNil(s.monitor.journal)
     }
 
@@ -263,5 +263,119 @@ extension MonitorTests {
         s.monitor.clearWarning()
         XCTAssertFalse(s.makeMonitor().warning)
         XCTAssertEqual(s.meter.scans, 1)
+    }
+}
+
+extension MonitorTests {
+    func testArchiveSkipsActiveRecordingMovedInFinder() async throws {
+        let s = Session()
+        defer { s.finish() }
+        try await s.start()
+        try await s.unloaded()
+        let m = s.monitor
+        m.beginRecording()
+        let original = try XCTUnwrap(m.journal?.url)
+        let subfolder = s.folder.appending(path: "batch")
+        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: original, to: subfolder.appending(path: "renamed.csv"))
+        m.refresh()
+        XCTAssertTrue(m.recordings.isEmpty)
+        XCTAssertNil(m.selectedRecording)
+        m.endRecording()
+        XCTAssertEqual(m.selectedRecording?.relativePath, "batch/renamed.csv")
+    }
+
+    func testArchiveRefreshDiscoversNestedCSVAndPreservesSelection() async throws {
+        let s = Session()
+        defer { s.finish() }
+        let m = s.monitor
+        let fm = FileManager.default
+        XCTAssertNil(m.selectedRecording)
+        let nested = s.folder.appending(path: "手动导入/一月")
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        let file = nested.appending(path: "test.CSV")
+        try Data("elapsed_s,IBUS_A\n0,1\n".utf8).write(to: file)
+        try Data().write(to: s.folder.appending(path: "ignore.txt"))
+        try fm.createDirectory(at: s.folder.appending(path: "folder.csv"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: s.folder.appending(path: "alias.csv"), withDestinationURL: file)
+        m.refresh()
+        XCTAssertEqual(m.recordings.map(\.relativePath), ["手动导入/一月/test.CSV"])
+        let oldRevision = m.recordingRevision
+        try Data("elapsed_s,VBUS_V\n0,5\n".utf8).write(to: file)
+        m.refresh()
+        XCTAssertGreaterThan(m.recordingRevision, oldRevision)
+        let selected = try XCTUnwrap(m.selectedRecording)
+        let chart = try Series.read(selected.url, channel: .current, fallbackToFirstChannel: true)
+        XCTAssertEqual(chart.channel, .voltage)
+        XCTAssertEqual(chart.mean, 5)
+        XCTAssertThrowsError(try Series.read(selected.url, channel: .current))
+
+        let other = s.folder.appending(path: "test.CSV")
+        try fm.copyItem(at: file, to: other)
+        try Data().write(to: s.folder.appending(path: "z.csv"))
+        m.refresh()
+        XCTAssertEqual(m.recordings.map(\.relativePath), ["z.csv", "test.CSV", "手动导入/一月/test.CSV"])
+        XCTAssertEqual(m.selectedRecording, selected)
+        try fm.removeItem(at: file)
+        m.refresh()
+        XCTAssertEqual(m.selectedRecording?.relativePath, "z.csv")
+        try fm.removeItem(at: s.folder)
+        m.refresh()
+        XCTAssertNil(m.selectedRecording)
+        XCTAssertTrue(m.recordings.isEmpty)
+        XCTAssertNil(m.archiveError)
+    }
+
+    func testArchiveDeleteMovesOnlySelectedFileAndRefreshes() async throws {
+        let s = Session()
+        defer { s.finish() }
+        let fm = FileManager.default
+        let subfolder = s.folder.appending(path: "batch")
+        try fm.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        let first = s.folder.appending(path: "test.csv")
+        let second = subfolder.appending(path: "test.csv")
+        try Data([1]).write(to: first)
+        try Data([2]).write(to: second)
+        let m = s.monitor
+        m.selectedRecording = m.recordings.first { $0.relativePath == "batch/test.csv" }
+        let selected = try XCTUnwrap(m.selectedRecording)
+        let trash = s.folder.appending(path: "trashed")
+        m.deleteRecording(selected) { try fm.moveItem(at: $0, to: trash) }
+        XCTAssertNil(m.error)
+        XCTAssertEqual(try Data(contentsOf: trash), Data([2]))
+        XCTAssertEqual(try Data(contentsOf: first), Data([1]))
+        XCTAssertEqual(m.recordings.count, 1)
+        XCTAssertEqual(m.selectedRecording?.relativePath, "test.csv")
+        m.deleteRecording(try XCTUnwrap(m.selectedRecording)) {
+            try fm.moveItem(at: $0, to: s.folder.appending(path: "trashed2"))
+        }
+        XCTAssertNil(m.error)
+        XCTAssertNil(m.selectedRecording)
+        XCTAssertTrue(m.recordings.isEmpty)
+    }
+
+    func testArchiveDeleteRejectsReplacementsAndKeepsFileOnTrashFailure() async throws {
+        let s = Session()
+        defer { s.finish() }
+        let fm = FileManager.default
+        try fm.createDirectory(at: s.folder, withIntermediateDirectories: true)
+        let url = s.folder.appending(path: "log.csv")
+        try Data([1]).write(to: url)
+        let m = s.monitor
+        let original = try XCTUnwrap(m.selectedRecording)
+        try fm.moveItem(at: url, to: s.folder.appending(path: "old"))
+        try Data([2]).write(to: url)
+        m.deleteRecording(original) { _ in XCTFail("Replacement must not be trashed") }
+        XCTAssertNotNil(m.error)
+        let replacement = try XCTUnwrap(m.selectedRecording)
+        XCTAssertNotEqual(original, replacement)
+        m.error = nil
+        m.deleteRecording(replacement) { _ in throw CocoaError(.fileWriteNoPermission) }
+        XCTAssertNotNil(m.error)
+        XCTAssertEqual(try Data(contentsOf: url), Data([2]))
+        XCTAssertEqual(m.selectedRecording, replacement)
+        try fm.removeItem(at: url)
+        m.deleteRecording(replacement) { _ in XCTFail("Missing file must not be trashed") }
+        XCTAssertNil(m.selectedRecording)
     }
 }

@@ -1,4 +1,4 @@
-# VoltScope 1.1
+# VoltScope 1.2
 
 [![CI](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/t0ny-peng/VoltScope/actions/workflows/ci.yml)
 [下载最新版本](https://github.com/t0ny-peng/VoltScope/releases/latest)
@@ -12,7 +12,9 @@
    启动应用后会自动查询型号并开始测量。插线较晚或连接中断时，点工具栏的「连接」。
 3. 各通道纵轴独立缩放。点击电压、电流或功率读数可单独显示该曲线，再点一次恢复。悬停查看各时间点。冻结仅暂停波形显示，顶部数字与记录继续更新。
 4. 在「记录通道」勾选所需列，点「开始记录」。记录以最近一次有效读数为起点。停止记录后，在「历史记录」选择文件和通道，可框选、平移和测量。
-5. CSV 保存在 `~/Library/Application Support/VoltScope/Recordings/`。可在历史页导出副本或在访达中定位。文件名包含 Mac 本地开始时间，第一列是相对秒数。历史页只读取本应用保存的 CSV，不读取表内离线槽位。
+5. CSV 保存在 `~/Library/Application Support/VoltScope/Recordings/`。可在历史页导出副本或在访达中定位。文件名包含 Mac 本地开始时间，第一列是相对秒数。历史曲线使用 VoltScope 格式的 CSV，不读取表内离线槽位。
+6. 手动添加、移除或替换 CSV 后，在「历史记录」点「刷新」（⌘R）。应用会扫描记录目录及其子文件夹，保留仍存在的选中项，并重新读取当前曲线。正在写入的记录会在停止后显示。
+7. 选择记录后点「删除…」，核对文件路径并确认。原始 CSV 会移到系统废纸篓，恢复文件后可点「刷新」重新载入。
 
 ## 采样与波形分析
 
@@ -67,12 +69,12 @@ swift test -c release --parallel --num-workers 2
 
 ## 自动构建与发布
 
-GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.1` 或 `v1.1.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
+GitHub Actions 在分支推送和拉取请求时运行测试并构建应用。推送 `v1.2` 或 `v1.2.1` 这样的版本标签会重新验证该标签的代码，并在 GitHub Releases 发布 ZIP 和 SHA-256 校验文件。应用版本号取自标签。仅发布任务具有仓库写入权限。
 
-将两个文件下载到同一目录后，可按以下方式校验 v1.1。
+将两个文件下载到同一目录后，可按以下方式校验 v1.2。
 
 ```sh
-shasum -a 256 -c VoltScope-v1.1-macOS-arm64.zip.sha256
+shasum -a 256 -c VoltScope-v1.2-macOS-arm64.zip.sha256
 ```
 
 ## 资料
